@@ -13,6 +13,8 @@ interface PdfPreviewDialogProps {
   onOpenChange: (open: boolean) => void;
   pdfUrl: string | null;
   filename: string;
+  /** Accessible name of the embedded document. */
+  title?: string;
 }
 
 export function PdfPreviewDialog({
@@ -20,6 +22,7 @@ export function PdfPreviewDialog({
   onOpenChange,
   pdfUrl,
   filename,
+  title = "Membership Application PDF Preview",
 }: PdfPreviewDialogProps) {
   if (!pdfUrl) return null;
 
@@ -59,7 +62,7 @@ export function PdfPreviewDialog({
         <div className="flex-1 w-full min-h-0 mt-3 rounded-xl overflow-hidden border border-neutral-200 bg-neutral-100 shadow-inner">
           <iframe
             src={pdfUrl}
-            title="Membership Application PDF Preview"
+            title={title}
             className="w-full h-full border-0 block"
           />
         </div>

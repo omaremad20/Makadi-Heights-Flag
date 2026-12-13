@@ -1,8 +1,8 @@
--- Tests for supabase/pending/20261101000100_schedule_photo_cleanup.sql (not applied in production).
+-- Tests for supabase/migrations/20261213120200_schedule_photo_cleanup.sql (applied 2026-12-13).
 -- pg_net / pg_cron are stubbed locally (00_supabase_stub.sql); the two
 -- `create extension` lines are expected to fail here and are skipped.
 \set ON_ERROR_STOP off
-\i supabase/pending/20261101000100_schedule_photo_cleanup.sql
+\i supabase/migrations/20261213120200_schedule_photo_cleanup.sql
 \set ON_ERROR_STOP on
 
 do $$

@@ -24,6 +24,9 @@ applied=0
 for f in supabase/migrations/*.sql; do
   v=$(basename "$f"); v=${v%%_*}
   (( v > BASELINE_VERSION )) || continue
+  # Needs pg_cron/pg_net, which a plain local Postgres lacks; 30_cleanup_schedule.test.sql
+  # loads it with the extension lines allowed to fail.
+  [[ "$f" == *_schedule_photo_cleanup.sql ]] && continue
   if ! out=$("${PSQL[@]}" -d "$TEST_DB" -f "$f" 2>&1); then
     echo "MIGRATION FAILED: $f"; echo "$out" | tail -20; exit 1
   fi

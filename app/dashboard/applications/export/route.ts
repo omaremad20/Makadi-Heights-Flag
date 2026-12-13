@@ -3,7 +3,9 @@ import type { NextRequest } from "next/server";
 import { getAdminContext } from "@/lib/auth/require-admin";
 import { toCsv } from "@/lib/applications/csv";
 import { parseApplicationListParams } from "@/lib/applications/list-params";
+import { personSummary } from "@/lib/applications/labels";
 import { APPLICATION_COLUMNS, type ApplicationRow } from "@/lib/applications/types";
+import { isPeriod, membershipEndDate } from "@/lib/applications/validation";
 import { applyListFilters } from "@/lib/services/applications/applications.service";
 
 const MAX_EXPORT_ROWS = 5000;
@@ -39,11 +41,10 @@ export async function GET(request: NextRequest) {
       "Period",
       "Applicant type",
       "People",
-      "Mobile",
-      "Email",
-      "Nationality",
+      "From",
+      "To",
+      "Additional-only pricing",
       "Partner",
-      "Partner mobile",
       "Additional people",
     ],
     rows.map((a) => [
@@ -56,12 +57,11 @@ export async function GET(request: NextRequest) {
       a.period,
       a.user_type,
       a.persons_count,
-      a.mobile,
-      a.email,
-      a.nationality,
+      a.start_date,
+      a.start_date && isPeriod(a.period) ? membershipEndDate(a.start_date, a.period) : null,
+      a.additional_only ? "yes" : "no",
       a.partner_name,
-      a.partner_mobile,
-      (a.additional_persons ?? []).map((p) => (p.relative ? `${p.name} (${p.relative})` : p.name)).join("; "),
+      (a.additional_persons ?? []).map((p) => personSummary(a, p)).join("; "),
     ]),
   );
 

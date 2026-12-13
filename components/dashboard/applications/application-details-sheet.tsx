@@ -7,6 +7,7 @@ import { ApplicationEditForm } from "@/components/dashboard/applications/applica
 import { ApplicationHistory } from "@/components/dashboard/applications/application-history";
 import { ApplicationOverview } from "@/components/dashboard/applications/application-overview";
 import { ApplicationPhotos } from "@/components/dashboard/applications/application-photos";
+import type { MembershipDuration } from "@/lib/memberships/durations";
 import { ApplicationStatusBadge } from "@/components/dashboard/applications/status-badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -26,10 +27,12 @@ export function ApplicationDetailsSheet({
   applicationId,
   onClose,
   adminName,
+  durations,
 }: {
   applicationId: string | null;
   onClose: () => void;
   adminName: string;
+  durations: MembershipDuration[];
 }) {
   const [state, setState] = useState<LoadState>({ kind: "idle" });
   const [tab, setTab] = useState("overview");
@@ -123,6 +126,7 @@ export function ApplicationDetailsSheet({
                 <ApplicationEditForm
                   key={state.detail.application.updated_at}
                   application={state.detail.application}
+                  durations={durations}
                   onDirtyChange={setEditDirty}
                   onSaved={() => {
                     setEditDirty(false);

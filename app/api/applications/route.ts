@@ -1,8 +1,13 @@
 import type { NextRequest } from "next/server";
 
-import type { SubmitApplicationResponse, SubmittedApplication } from "@/lib/applications/api-types";
-import { applicationFormSchema, toApplicationPayload } from "@/lib/applications/form-schema";
-import { validateApplication } from "@/lib/applications/vaildation";
+import { toSubmittedApplication, type SubmitApplicationResponse } from "@/lib/applications/api-types";
+import {
+  createApplicationFormSchema,
+  databaseRuleMessage,
+  schemaOptionsFor,
+  toApplicationPayload,
+} from "@/lib/applications/form-schema";
+import { validateApplication } from "@/lib/applications/validation";
 import { isCrossSiteRequest, rateLimitKey, readJsonBody } from "@/lib/server/request-guards";
 import { getAdminClient } from "@/lib/supabase/admin";
 
@@ -10,6 +15,9 @@ const MAX_BODY_BYTES = 32 * 1024;
 const RATE_LIMIT_MAX = 10; // new applications per IP ...
 const RATE_LIMIT_WINDOW_SECONDS = 3600; // ... per hour
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Guests: no per-person overrides, no additional-only pricing. Active durations are enforced by the database.
+const PUBLIC_OPTIONS = schemaOptionsFor("public");
+const publicSchema = createApplicationFormSchema(PUBLIC_OPTIONS);
 
 function reply(body: SubmitApplicationResponse, status: number, headers?: HeadersInit) {
   return Response.json(body, {
@@ -40,7 +48,7 @@ export async function POST(request: NextRequest) {
     return reply({ ok: false, code: "invalid_request", message: "Invalid request." }, 400);
   }
 
-  const parsed = applicationFormSchema.safeParse(application);
+  const parsed = publicSchema.safeParse(application);
   if (!parsed.success) {
     const fieldErrors: Record<string, string> = {};
     for (const issue of parsed.error.issues) {
@@ -58,7 +66,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const checked = validateApplication(toApplicationPayload(parsed.data));
+  const checked = validateApplication(toApplicationPayload(parsed.data), PUBLIC_OPTIONS);
   if (!checked.ok) {
     return reply(
       { ok: false, code: "validation_failed", message: "Some details need attention. Check the highlighted fields and try again." },
@@ -68,7 +76,14 @@ export async function POST(request: NextRequest) {
 
   const v = checked.value;
   const payload = {
-    ...v,
+    period: v.period,
+    membership_type: v.membership_type,
+    user_type: v.user_type,
+    full_name: v.full_name,
+    unit_number: v.unit_number,
+    start_date: v.start_date,
+    partner_name: v.partner_name,
+    additional_persons: v.additional_persons?.map((p) => ({ name: p.name })) ?? null,
     persons_count: 1 + (v.partner_name ? 1 : 0) + (v.additional_persons?.length ?? 0),
   };
 
@@ -121,7 +136,11 @@ export async function POST(request: NextRequest) {
         case "23502":
         case "22P02":
           return reply(
-            { ok: false, code: "validation_failed", message: "Some details were not accepted. Check them and try again." },
+            {
+              ok: false,
+              code: "validation_failed",
+              message: databaseRuleMessage(error.message) ?? "Some details were not accepted. Check them and try again.",
+            },
             422,
           );
         default:
@@ -132,16 +151,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const row = data as Record<string, unknown>;
-    const application: SubmittedApplication = {
-      id: String(row.id),
-      created_at: String(row.created_at),
-      status: row.status as SubmittedApplication["status"],
-      persons_count: Number(row.persons_count),
-      partner_name: (row.partner_name as string | null) ?? null,
-      additional_persons: (row.additional_persons as SubmittedApplication["additional_persons"]) ?? null,
-    };
-    return reply({ ok: true, application }, 201);
+    return reply({ ok: true, application: toSubmittedApplication(data as Record<string, unknown>) }, 201);
   } catch (e) {
     console.error("[applications] unexpected error", e instanceof Error ? e.message : e);
     return reply({ ok: false, code: "unavailable", message: "Your application wasn’t submitted. Please try again. Your details are still here." }, 500);

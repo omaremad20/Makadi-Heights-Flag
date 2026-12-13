@@ -14,9 +14,5 @@ insert into public.site_settings (key, value, is_public)
 values ('menu', '{"bucket":"menu","path":"Menu_Serenity_2026.pdf"}', true)
 on conflict (key) do nothing;
 
--- pricing rows used by the public form's live calculator (2026 season)
-insert into public.membership_prices (season_year, membership_type, period, pack_for_one, pack_for_two, extra_person)
-select 2026, t::public.membership_type, p::public.application_period, 1000, 1800, 500
-from unnest(array['clubhouse_only', 'clubhouse_and_beach']) t,
-     unnest(array['week', '10-days', 'month', '3months']) p
-on conflict do nothing;
+-- real 2026 prices (same rows as production), so totals can be checked against the price lists
+\i supabase/migrations/20261020022354_membership_pricing_seed_2026.sql

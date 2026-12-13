@@ -4,8 +4,10 @@
 export type AdditionalPersonRow = {
   id?: string;
   name: string;
-  relative?: string;
-  mobile?: string;
+  /** Missing = same as the application (pack). */
+  period?: string;
+  membership_type?: string;
+  start_date?: string;
 };
 
 export interface ApplicationRow {
@@ -17,13 +19,9 @@ export interface ApplicationRow {
   user_type: string | null;
   full_name: string;
   unit_number: string;
-  mobile: string | null;
-  email: string | null;
-  nationality: string | null;
+  start_date: string | null;
+  additional_only: boolean;
   partner_name: string | null;
-  partner_nationality: string | null;
-  partner_mobile: string | null;
-  partner_email: string | null;
   additional_persons: AdditionalPersonRow[] | null;
   persons_count: number;
   status: "pending" | "approved" | "rejected" | "cancelled";
@@ -33,7 +31,7 @@ export interface ApplicationRow {
 }
 
 export const APPLICATION_COLUMNS =
-  "id, created_at, updated_at, period, membership_type, user_type, full_name, unit_number, mobile, email, nationality, partner_name, partner_nationality, partner_mobile, partner_email, additional_persons, persons_count, status, status_updated_at, status_updated_by_email_snapshot, last_updated_by_email_snapshot";
+  "id, created_at, updated_at, period, membership_type, user_type, full_name, unit_number, start_date, additional_only, partner_name, additional_persons, persons_count, status, status_updated_at, status_updated_by_email_snapshot, last_updated_by_email_snapshot";
 
 export interface PhotoView {
   personKey: string;

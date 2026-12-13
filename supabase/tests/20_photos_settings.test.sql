@@ -18,11 +18,13 @@ do $$ begin
 end $$;
 
 -- fresh pending application to upload against
-set role service_role;
-select (public.submit_application('22222222-2222-4222-8222-222222222222',
-  '{"membership_type":"clubhouse_only","full_name":"Photo Person","unit_number":"P-100",
-    "additional_persons":[{"name":"Kid Person"}]}', repeat('d', 64)) ->> 'id') as app_id \gset
-reset role;
+-- No partner + one additional person is only valid with additional_only (admin
+-- pricing), so the fixture is inserted directly instead of through submit_application.
+insert into public.applications (idempotency_key, period, membership_type, full_name, unit_number,
+  additional_persons, persons_count, status, additional_only)
+values ('22222222-2222-4222-8222-222222222222', 'week', 'clubhouse_only', 'Photo Person', 'P-100',
+  '[{"name":"Kid Person"}]', 2, 'pending', true)
+returning id as app_id \gset
 set test.app_id = :'app_id';
 
 -- --------------------------------------------------------------- guest reservations
@@ -190,135 +192,70 @@ do $$ declare r text; begin
 end $$;
 reset role;
 
--- --------------------------------------------------------------- cleanup selection / retention
+-- --------------------------------------------------------------- cleanup: daily purge (Omar, 2026-12-13)
+-- Every photo is deleted by the nightly job, whatever the application status.
 set role service_role;
 do $$
-declare v_app uuid := current_setting('test.app_id')::uuid; n int; v_photo uuid;
+declare v_app uuid := current_setting('test.app_id')::uuid; n int;
 begin
-  -- nothing is due: application is pending and reservations are fresh
+  -- fresh photos (inside the 10-minute grace period) are left for the next run
   select count(*) into n from public.photo_cleanup_candidates();
-  if n <> 0 then raise exception 'pending application produced % candidates', n; end if;
-
-  -- age the open reservations -> expire candidates only (no deletes)
-  update public.application_photos set created_at = now() - interval '25 hours' where application_id = v_app and status = 'reserved';
-  if exists (select 1 from public.photo_cleanup_candidates() where action = 'delete') then
-    raise exception 'delete candidate for a pending application';
-  end if;
-  if not exists (select 1 from public.photo_cleanup_candidates() where action = 'expire') then
-    raise exception 'stale reservations not offered for expiry';
-  end if;
+  if n <> 0 then raise exception 'fresh photos produced % candidates', n; end if;
 end $$;
 reset role;
 
--- reject, then age the status change 31 days
-update public.applications set status = 'rejected' where id = current_setting('test.app_id')::uuid;
-update public.applications set status_updated_at = now() - interval '31 days' where id = current_setting('test.app_id')::uuid;   -- trigger keeps old value...
-do $$ begin
-  -- ...because status did not change in that UPDATE, so force it below the trigger for the test
-  alter table public.applications disable trigger applications_before_update_trg;
-  update public.applications set status_updated_at = now() - interval '31 days' where id = current_setting('test.app_id')::uuid;
-  alter table public.applications enable trigger applications_before_update_trg;
+update public.application_photos
+   set created_at = now() - interval '1 hour',
+       uploaded_at = case when uploaded_at is null then null else now() - interval '1 hour' end
+ where application_id = current_setting('test.app_id')::uuid;
+
+-- pending, approved, rejected: the status never protects a photo
+do $$
+declare s text; n int;
+begin
+  foreach s in array array['pending', 'approved', 'rejected'] loop
+    update public.applications set status = s where id = current_setting('test.app_id')::uuid;
+    select count(*) into n from public.photo_cleanup_candidates() c
+     where c.action = 'delete' and c.reason = 'daily_purge';
+    if n <> (select count(*) from public.application_photos
+              where application_id = current_setting('test.app_id')::uuid
+                and status in ('reserved', 'active', 'replaced')) or n < 2 then
+      raise exception 'status % offered % of the photos', s, n;
+    end if;
+  end loop;
+  if exists (select 1 from public.photo_cleanup_candidates() where action <> 'delete') then
+    raise exception 'only delete actions are expected';
+  end if;
 end $$;
 
 set role service_role;
 do $$
 declare v_app uuid := current_setting('test.app_id')::uuid; r record; n int := 0;
 begin
-  for r in select * from public.photo_cleanup_candidates() where action = 'delete' loop
-    n := n + 1;
-    if r.storage_path not like v_app::text || '/%' then raise exception 'candidate outside application'; end if;
-    if not public.photo_cleanup_still_eligible(r.photo_id) then raise exception 'eligibility re-check disagrees'; end if;
-  end loop;
-  if n <> (select count(*) from public.application_photos
-            where application_id = v_app and status in ('active', 'replaced')) or n < 2 then
-    raise exception 'rejected+30d must offer every active/replaced photo, got %', n;
-  end if;
-
   -- duplicate-run protection
   if public.start_photo_cleanup_run(true) is null then raise exception 'first run not created'; end if;
   if public.start_photo_cleanup_run(true) is not null then raise exception 'duplicate scheduled run allowed'; end if;
   if public.start_photo_cleanup_run(true, 'manual') is null then raise exception 'manual run blocked'; end if;
-end $$;
-reset role;
 
--- re-opening the application makes its photos ineligible again
-update public.applications set status = 'pending' where id = current_setting('test.app_id')::uuid;
-set role service_role;
-do $$ begin
-  if exists (select 1 from public.photo_cleanup_candidates() where action = 'delete') then
-    raise exception 're-opened application still has delete candidates';
-  end if;
-  if exists (select 1 from public.application_photos p where public.photo_cleanup_still_eligible(p.id)) then
-    raise exception 'eligibility re-check ignores re-opened status';
-  end if;
-end $$;
-reset role;
-
--- approved application: the CURRENT photo is never a candidate, however old
-update public.applications set status = 'approved' where id = current_setting('test.app_id')::uuid;
-do $$ begin
-  alter table public.applications disable trigger applications_before_update_trg;
-  update public.applications set status_updated_at = now() - interval '400 days' where id = current_setting('test.app_id')::uuid;
-  alter table public.applications enable trigger applications_before_update_trg;
-end $$;
-set role service_role;
-do $$ begin
-  if exists (select 1 from public.photo_cleanup_candidates() where action = 'delete') then
-    raise exception 'photo of an approved application offered for deletion before 30 days after replacement';
-  end if;
-end $$;
-reset role;
-
--- replaced photo: deleted 30 days after replacement, even on an approved application
-update public.application_photos set replaced_at = now() - interval '31 days'
- where application_id = current_setting('test.app_id')::uuid and status = 'replaced';
-set role service_role;
-do $$ declare r record; n int := 0; begin
-  for r in select c.*, p.status from public.photo_cleanup_candidates() c
-           join public.application_photos p on p.id = c.photo_id where c.action = 'delete' loop
+  for r in select * from public.photo_cleanup_candidates() loop
     n := n + 1;
-    if r.status <> 'replaced' or r.reason <> 'replaced_30d' then
-      raise exception 'wrong candidate: status % reason %', r.status, r.reason;
-    end if;
-    if not public.photo_cleanup_still_eligible(r.photo_id) then raise exception 'eligibility disagrees'; end if;
+    if r.storage_path not like v_app::text || '/%' then raise exception 'candidate outside application'; end if;
+    if not public.photo_cleanup_still_eligible(r.photo_id) then raise exception 'eligibility re-check disagrees'; end if;
     if public.finish_photo_cleanup_item(r.photo_id, 'delete', true) <> 'deleted' then raise exception 'finish failed'; end if;
   end loop;
-  if n < 1 or exists (select 1 from public.application_photos
-                      where application_id = current_setting('test.app_id')::uuid and status = 'replaced') then
-    raise exception 'not every replaced photo was cleaned (% done)', n;
-  end if;
+  if n < 2 then raise exception 'too few photos purged: %', n; end if;
 
+  if exists (select 1 from public.application_photos
+             where application_id = v_app and status in ('reserved', 'active', 'replaced')) then
+    raise exception 'photos left after the purge';
+  end if;
   -- metadata kept after deletion
   if not exists (select 1 from public.application_photos
-                 where application_id = current_setting('test.app_id')::uuid
-                   and status = 'deleted' and delete_reason = 'replaced_30d' and replaced_by is not null) then
+                 where application_id = v_app and status = 'deleted' and delete_reason = 'daily_purge') then
     raise exception 'deleted photo lost its metadata';
   end if;
-  -- the current photo is untouched
-  if (select count(*) from public.application_photos
-      where application_id = current_setting('test.app_id')::uuid and person_key = 'applicant' and status = 'active') <> 1 then
-    raise exception 'current photo affected';
-  end if;
-  -- nothing left to delete
-  if exists (select 1 from public.photo_cleanup_candidates() where action = 'delete') then
+  if exists (select 1 from public.photo_cleanup_candidates()) then
     raise exception 'candidates remain after cleanup';
-  end if;
-end $$;
-reset role;
-
--- a late, never-confirmed upload must not displace the current photo
-set role service_role;
-do $$ declare v_path text; v_res text; begin
-  insert into public.application_photos (application_id, person_key, storage_path, created_at)
-  values (current_setting('test.app_id')::uuid, 'applicant',
-          current_setting('test.app_id') || '/applicant/' || gen_random_uuid() || '.webp', now() - interval '2 days')
-  returning storage_path into v_path;
-  insert into storage.objects (bucket_id, name) values ('application-photos', v_path);
-  v_res := public.finish_photo_cleanup_item((select id from public.application_photos where storage_path = v_path), 'expire', true);
-  if v_res <> 'superseded' then raise exception 'late upload result %', v_res; end if;
-  if (select count(*) from public.application_photos
-      where application_id = current_setting('test.app_id')::uuid and person_key = 'applicant' and status = 'active') <> 1 then
-    raise exception 'late upload displaced the current photo';
   end if;
 end $$;
 reset role;
@@ -411,4 +348,19 @@ do $$ begin
     raise exception 'hotel objects still present';
   end if;
   if not exists (select 1 from storage.buckets where id = 'menu') then raise exception 'menu bucket affected'; end if;
+end $$;
+
+-- --------------------------------------------------------------- cleanup job auth (Vault)
+do $$ begin
+  if public.photo_cleanup_authorized(repeat('x', 40)) then raise exception 'authorized without a secret'; end if;
+  if public.photo_cleanup_live() then raise exception 'live without a flag'; end if;
+  insert into vault.secrets (name, secret) values ('photo_cleanup_secret', repeat('k', 40)), ('photo_cleanup_live', 'true');
+  if not public.photo_cleanup_authorized(repeat('k', 40)) then raise exception 'right secret refused'; end if;
+  if public.photo_cleanup_authorized(repeat('k', 39)) or public.photo_cleanup_authorized(null) then raise exception 'wrong secret accepted'; end if;
+  if not public.photo_cleanup_live() then raise exception 'live flag ignored'; end if;
+  if has_function_privilege('authenticated', 'public.photo_cleanup_authorized(text)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.photo_cleanup_live()', 'EXECUTE') then
+    raise exception 'cleanup helpers exposed to API roles';
+  end if;
+  delete from vault.secrets where name in ('photo_cleanup_secret', 'photo_cleanup_live');
 end $$;

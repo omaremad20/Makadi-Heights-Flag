@@ -33,7 +33,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 // Hidden for employees. Hiding is cosmetic: the proxy, the pages and RLS enforce access.
-const ADMIN_ONLY_PATHS = new Set(["/dashboard/profiles", "/dashboard/applications", "/dashboard/menu"]);
+const ADMIN_ONLY_PATHS = new Set(["/dashboard/profiles", "/dashboard/menu"]);
 
 type DashboardSidebarProps = {
   role: string | null;

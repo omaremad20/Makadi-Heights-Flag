@@ -1,10 +1,11 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Camera, CircleCheck, LoaderCircle, UserRound } from "lucide-react";
+import { Camera, CircleCheck, LoaderCircle, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { removePhotoAction } from "@/lib/applications/actions";
 import { formatDateTime } from "@/lib/applications/labels";
 import type { PhotoView } from "@/lib/applications/types";
 import { adminPhotoDeps } from "@/lib/photos/admin-photo-api";
@@ -28,7 +29,26 @@ function PhotoCard({
   const input = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<PhotoJobState | { status: "preparing"; progress: 0; personKey: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const working = state !== null && state.status !== "done" && state.status !== "failed";
+  const [removing, setRemoving] = useState(false);
+  const working = removing || (state !== null && state.status !== "done" && state.status !== "failed");
+
+  const remove = async () => {
+    setError(null);
+    setRemoving(true);
+    onBusy(true);
+    try {
+      const res = await removePhotoAction(applicationId, photo.personKey);
+      if (res.ok) {
+        toast.success(`Photo removed for ${photo.personLabel}.`);
+        onDone();
+      } else {
+        setError(res.message);
+      }
+    } finally {
+      setRemoving(false);
+      onBusy(false);
+    }
+  };
 
   const replace = async (file: File) => {
     setError(null);
@@ -102,10 +122,18 @@ function PhotoCard({
               if (file) void replace(file);
             }}
           />
-          <Button type="button" size="sm" variant="outline" disabled={disabled || working} onClick={() => input.current?.click()}>
-            <Camera aria-hidden />
-            {photo.url ? "Replace photo" : "Add photo"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={disabled || working} onClick={() => input.current?.click()}>
+              <Camera aria-hidden />
+              {photo.url ? "Replace photo" : "Add photo"}
+            </Button>
+            {photo.url && (
+              <Button type="button" size="sm" variant="ghost" disabled={disabled || working} onClick={() => void remove()} aria-label={`Remove the photo of ${photo.personLabel}`}>
+                {removing ? <LoaderCircle className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
+                Remove
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </li>
@@ -114,9 +142,9 @@ function PhotoCard({
 
 /**
  * Admin photo management. Views use short-lived signed URLs; replacements go
- * through admin-only reservations and never overwrite an object. The previous
- * photo is kept for 30 days (retention policy) and the change is recorded in
- * the history. Replacing a photo never changes the approval status.
+ * through admin-only reservations and never overwrite an object. Every photo
+ * object is deleted by the nightly purge (23:30 Cairo); changes are recorded
+ * in the history. Photo changes never change the approval status.
  */
 export function ApplicationPhotos({
   applicationId,
@@ -131,7 +159,7 @@ export function ApplicationPhotos({
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        Photos are private. Links shown here expire after 5 minutes; reopen the application to refresh them.
+        Photos are private and deleted every night at 23:30. Links shown here expire after 5 minutes; reopen the application to refresh them.
       </p>
       <ul className="grid gap-3 sm:grid-cols-2">
         {photos.map((p) => (

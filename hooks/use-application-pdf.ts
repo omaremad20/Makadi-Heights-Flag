@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
-import { generateApplicationPdf, type ApplicationPdfInput } from "@/lib/applications/pdf";
+import type { ApplicationPdfInput } from "@/lib/applications/pdf";
 
 /** Generates and downloads the official PDF (approved = with digital signatures). */
 export function useApplicationPdf(adminName: string) {
@@ -15,6 +15,8 @@ export function useApplicationPdf(adminName: string) {
       if (busyKey) return;
       setBusyKey(key);
       try {
+        // pdf-lib is large: load it only when a PDF is actually generated.
+        const { generateApplicationPdf } = await import("@/lib/applications/pdf");
         const result = await generateApplicationPdf(app, null, {
           isExternalUserView: false,
           includeDigitalSignatures: approved,

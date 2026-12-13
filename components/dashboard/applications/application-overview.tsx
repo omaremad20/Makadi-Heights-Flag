@@ -17,7 +17,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { useApplicationPdf } from "@/hooks/use-application-pdf";
 import { updateApplicationStatusAction } from "@/lib/applications/actions";
-import { formatDateTime, membershipLabel, periodLabel, userTypeLabel } from "@/lib/applications/labels";
+import { QuoteSummary } from "@/components/applications/quote-summary";
+import { useQuote } from "@/hooks/use-quote";
+import { dateRangeLabel, effectivePerson, formatDateTime, membershipLabel, periodLabel, userTypeLabel } from "@/lib/applications/labels";
+import { isMembershipType, isPeriod } from "@/lib/applications/validation";
 import type { ApplicationStatusValue } from "@/lib/applications/list-params";
 import type { ApplicationDetail } from "@/lib/applications/types";
 
@@ -50,6 +53,21 @@ export function ApplicationOverview({
   const [confirming, setConfirming] = useState<ApplicationStatusValue | null>(null);
   const [isPending, startTransition] = useTransition();
   const pdf = useApplicationPdf(adminName);
+  const quote = useQuote(
+    isMembershipType(app.membership_type) && isPeriod(app.period)
+      ? {
+          membershipType: app.membership_type,
+          period: app.period,
+          hasPartner: Boolean(app.partner_name),
+          additional: (app.additional_persons ?? []).map((p) => ({
+            period: isPeriod(p.period) ? p.period : "",
+            membership_type: isMembershipType(p.membership_type) ? p.membership_type : "",
+          })),
+          additionalOnly: app.additional_only,
+        }
+      : null,
+    0,
+  );
 
   const changeStatus = (status: ApplicationStatusValue) =>
     startTransition(async () => {
@@ -65,44 +83,40 @@ export function ApplicationOverview({
       <dl className="grid grid-cols-2 gap-4 rounded-lg bg-muted/50 p-4 sm:grid-cols-3">
         <Field label="Unit" value={app.unit_number} />
         <Field label="Membership" value={membershipLabel(app.membership_type)} />
-        <Field label="Period" value={periodLabel(app.period)} />
-        <Field label="Applicant type" value={userTypeLabel(app.user_type)} />
+        <Field label="Duration" value={periodLabel(app.period)} />
+        <Field label="Dates" value={dateRangeLabel(app.start_date, app.period)} />
+        <Field label="Residency" value={userTypeLabel(app.user_type)} />
         <Field label="People" value={app.persons_count} />
-        <Field label="Nationality" value={app.nationality} />
-        <Field label="Mobile" value={app.mobile} />
-        <Field label="Email" value={app.email} />
+        <Field label="Pricing" value={app.additional_only ? "Additional only (pack in CRM)" : app.partner_name ? "Pack for two" : "Pack for one"} />
+        <Field label="Partner" value={app.partner_name} />
         <Field label="Submitted" value={formatDateTime(app.created_at)} />
       </dl>
-
-      {app.partner_name && (
-        <section className="space-y-2 rounded-lg border p-4">
-          <h3 className="font-medium">Partner</h3>
-          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Field label="Name" value={app.partner_name} />
-            <Field label="Nationality" value={app.partner_nationality} />
-            <Field label="Mobile" value={app.partner_mobile} />
-            <Field label="Email" value={app.partner_email} />
-          </dl>
-        </section>
-      )}
 
       {app.additional_persons && app.additional_persons.length > 0 && (
         <section className="space-y-2 rounded-lg border p-4">
           <h3 className="font-medium">Additional people ({app.additional_persons.length})</h3>
           <ol className="divide-y">
-            {app.additional_persons.map((p, i) => (
-              <li key={p.id ?? i} className="flex flex-wrap justify-between gap-2 py-2">
-                <span className="font-medium">
-                  {i + 1}. {p.name}
-                </span>
-                <span className="text-muted-foreground">
-                  {[p.relative, p.mobile].filter(Boolean).join(" · ") || "—"}
-                </span>
-              </li>
-            ))}
+            {app.additional_persons.map((p, i) => {
+              const e = effectivePerson(app, p);
+              return (
+                <li key={p.id ?? i} className="flex flex-wrap justify-between gap-2 py-2">
+                  <span className="font-medium">
+                    {i + 1}. {p.name}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {membershipLabel(e.membership_type)} · {periodLabel(e.period)} · {dateRangeLabel(e.start_date, e.period)}
+                  </span>
+                </li>
+              );
+            })}
           </ol>
         </section>
       )}
+
+      <section className="space-y-2 rounded-lg border p-4">
+        <h3 className="font-medium">Price</h3>
+        <QuoteSummary state={quote} />
+      </section>
 
       <section className="space-y-3 rounded-lg border p-4">
         <h3 className="font-medium">Status</h3>

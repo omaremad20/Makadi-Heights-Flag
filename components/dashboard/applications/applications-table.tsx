@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Eye, FileCheck, LoaderCircle, MoreHorizontal, Printer } from "lucide-react";
 
 import { ApplicationDetailsSheet } from "@/components/dashboard/applications/application-details-sheet";
+import type { MembershipDuration } from "@/lib/memberships/durations";
 import { ApplicationStatusBadge } from "@/components/dashboard/applications/status-badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApplicationPdf } from "@/hooks/use-application-pdf";
-import { formatDate, membershipLabel, periodLabel } from "@/lib/applications/labels";
+import { dateRangeLabel, formatDate, membershipLabel, periodLabel } from "@/lib/applications/labels";
 import type { ApplicationRow } from "@/lib/applications/types";
 
 function RowActions({
@@ -54,7 +55,15 @@ function RowActions({
   );
 }
 
-export function ApplicationsTable({ rows, adminName }: { rows: ApplicationRow[]; adminName: string }) {
+export function ApplicationsTable({
+  rows,
+  adminName,
+  durations,
+}: {
+  rows: ApplicationRow[];
+  adminName: string;
+  durations: MembershipDuration[];
+}) {
   const [openId, setOpenId] = useState<string | null>(null);
   const pdf = useApplicationPdf(adminName);
 
@@ -74,7 +83,7 @@ export function ApplicationsTable({ rows, adminName }: { rows: ApplicationRow[];
               <ApplicationStatusBadge status={app.status} />
             </div>
             <p className="mt-2 text-sm text-muted-foreground">
-              {membershipLabel(app.membership_type)} · {periodLabel(app.period)} · {formatDate(app.created_at)}
+              {membershipLabel(app.membership_type)} · {periodLabel(app.period)} · {app.start_date ? dateRangeLabel(app.start_date, app.period) : formatDate(app.created_at)}
             </p>
             <div className="mt-3">
               <RowActions app={app} pdf={pdf} onReview={() => setOpenId(app.id)} />
@@ -91,7 +100,7 @@ export function ApplicationsTable({ rows, adminName }: { rows: ApplicationRow[];
               <TableHead>Applicant</TableHead>
               <TableHead>Unit</TableHead>
               <TableHead className="hidden lg:table-cell">Membership</TableHead>
-              <TableHead className="hidden xl:table-cell">Contact</TableHead>
+              <TableHead className="hidden xl:table-cell">Dates</TableHead>
               <TableHead>Submitted</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="text-right">
@@ -114,9 +123,9 @@ export function ApplicationsTable({ rows, adminName }: { rows: ApplicationRow[];
                   <p>{membershipLabel(app.membership_type)}</p>
                   <p className="text-xs text-muted-foreground">{periodLabel(app.period)}</p>
                 </TableCell>
-                <TableCell className="hidden max-w-[220px] xl:table-cell">
-                  <p className="truncate">{app.email ?? "—"}</p>
-                  <p className="text-xs text-muted-foreground">{app.mobile ?? "—"}</p>
+                <TableCell className="hidden whitespace-nowrap text-sm xl:table-cell">
+                  {dateRangeLabel(app.start_date, app.period)}
+                  {app.additional_only && <p className="text-xs text-amber-700">Additional only</p>}
                 </TableCell>
                 <TableCell className="whitespace-nowrap">{formatDate(app.created_at)}</TableCell>
                 <TableCell>
@@ -131,7 +140,7 @@ export function ApplicationsTable({ rows, adminName }: { rows: ApplicationRow[];
         </Table>
       </div>
 
-      <ApplicationDetailsSheet applicationId={openId} onClose={() => setOpenId(null)} adminName={adminName} />
+      <ApplicationDetailsSheet applicationId={openId} onClose={() => setOpenId(null)} adminName={adminName} durations={durations} />
     </>
   );
 }

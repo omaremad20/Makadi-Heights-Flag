@@ -1,29 +1,34 @@
-// Supabase Edge Function (Deno): applies the application-photo retention policy.
+// Supabase Edge Function (Deno): deletes application photos (daily purge, see
+// migration 20261213120100_photo_cleanup_daily_purge.sql).
 // Deploy with JWT verification OFF (it authenticates with its own secret):
 //   supabase functions deploy cleanup-application-photos --no-verify-jwt
-// Required secrets (supabase secrets set …):
-//   CLEANUP_SECRET   long random string; also stored in Vault for pg_cron
-//   CLEANUP_LIVE     "true" to allow real deletions. Anything else = dry run.
-// SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by the platform.
+// The shared secret and the live switch live in Vault (photo_cleanup_secret,
+// photo_cleanup_live) and are checked through the database, so no function
+// secrets are needed. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided
+// by the platform.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 import { PHOTO_BUCKET, runPhotoCleanup, type Candidate, type CleanupDb, type CleanupStorage } from "../_shared/photo-cleanup.ts";
 
-function timingSafeEqual(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const x = enc.encode(a);
-  const y = enc.encode(b);
-  let diff = x.length ^ y.length;
-  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
-  return diff === 0;
-}
-
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
 
-  const secret = Deno.env.get("CLEANUP_SECRET") ?? "";
   const given = req.headers.get("x-cleanup-secret") ?? "";
-  if (secret.length < 32 || !timingSafeEqual(given, secret)) {
+  if (given.length < 32 || given.length > 256) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  // The secret is compared inside the database (Vault), never stored here.
+  const { data: authorized, error: authError } = await supabase.rpc("photo_cleanup_authorized", { p_secret: given });
+  if (authError) {
+    console.error(JSON.stringify({ msg: "photo cleanup auth check failed", code: authError.code }));
+    return new Response("Unavailable", { status: 503 });
+  }
+  if (authorized !== true) {
     return new Response("Unauthorized", { status: 401 });
   }
 
@@ -34,12 +39,9 @@ Deno.serve(async (req) => {
     body = {};
   }
   const kind = body.kind === "manual" ? "manual" : "scheduled";
-  // Live deletion needs BOTH the deployment flag and the caller not asking for a dry run.
-  const live = Deno.env.get("CLEANUP_LIVE") === "true" && body.dryRun !== true;
-
-  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  // Live deletion needs BOTH the Vault switch and the caller not asking for a dry run.
+  const { data: liveFlag } = await supabase.rpc("photo_cleanup_live");
+  const live = liveFlag === true && body.dryRun !== true;
 
   const rpc = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => {
     const { data, error } = await supabase.rpc(fn, args);

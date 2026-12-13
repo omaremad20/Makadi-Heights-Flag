@@ -83,7 +83,7 @@ def fill_application(page, name, unit, headcount=1):
     page.locator("#full_name").fill(name)
     page.locator("#unit_number").fill(unit)
     for _ in range(headcount - 1):
-        page.get_by_label("Increase headcount").click()
+        page.get_by_label("Increase the number of people").click()
     if headcount >= 2:
         page.locator("#partner_name").fill("Sara Tester")
     for i in range(max(0, headcount - 2)):
@@ -204,17 +204,18 @@ def main():
         _pages[:] = [ep]
 
         def employee_blocked():
+            # Since 2026-12 employees may open Applications, but only see price lists + "New application".
             ep.goto(f"{BASE}/dashboard/applications")
-            assert "/dashboard/sea" in ep.url, ep.url
+            assert "/dashboard/applications" in ep.url, ep.url
+            assert ep.locator("td").count() == 0, "employee sees the list"
             ep.goto(f"{BASE}/dashboard/menu")
             assert "/dashboard/sea" in ep.url, ep.url
             r = ep.request.get(f"{BASE}/dashboard/applications/export")
             assert "Application ID" not in r.text(), "employee got CSV data"
-            assert ep.get_by_role("link", name="Applications").count() == 0
             # direct database access with the employee token sees nothing
             rows = requests.get(f"{SUPA}/rest/v1/applications?select=id", headers={"apikey": TOKENS["anon"], "Authorization": f"Bearer {TOKENS['employee']}"}).json()
             assert rows == [], rows
-        check("employee: applications/menu pages, export and data are not accessible", employee_blocked)
+        check("employee: no list, menu, export or data", employee_blocked)
         emp.close()
 
         # ------------------------------------------------------------- admin
@@ -276,7 +277,7 @@ def main():
             ap.get_by_role("button", name="Review").first.click()
             ap.get_by_role("tab", name="Edit").click()
             # someone else changes it meanwhile
-            sql(f"update applications set email = 'other@example.com' where id = '{app_id}'")
+            sql(f"update applications set unit_number = unit_number where id = '{app_id}'")
             ap.locator("#edit-full_name").fill("Retry Personn")
             ap.get_by_role("button", name="Save changes").click()
             expect(ap.get_by_text("changed by someone else")).to_be_visible(timeout=15000)
@@ -304,7 +305,7 @@ def main():
         check("admin: view private photos via signed URLs and replace one (approval kept, history recorded)", admin_photo_replace)
 
         def admin_csv():
-            sql("update applications set nationality = '=HYPERLINK(\"http://evil\")' where unit_number = 'R-202'")
+            sql("update applications set unit_number = '=HYPERLINK(\"http://evil\")' where unit_number = 'R-202'")
             with ap.expect_download() as dl:
                 ap.goto(f"{BASE}/dashboard/applications")
                 ap.get_by_role("link", name="Export CSV").click()

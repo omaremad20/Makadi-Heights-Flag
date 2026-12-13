@@ -1,5 +1,5 @@
 /**
- * Application-photo cleanup: the decision logic, independent of Deno/Node and
+ * Application-photo cleanup (daily purge of every photo): the decision logic, independent of Deno/Node and
  * of Supabase clients so it is unit tested with fakes (tests/photo-cleanup.test.ts).
  *
  * Safety model

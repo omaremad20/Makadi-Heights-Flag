@@ -1,8 +1,9 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
-import type { PricingData } from "@/lib/applications/pricing";
-import { calculateApplicationPricing } from "@/lib/applications/pricing";
-import { MEMBERSHIP_TYPE_LABELS, PERIOD_LABELS } from "@/lib/applications/form-schema";
-import type { MembershipType, Period } from "@/lib/applications/vaildation";
+
+import { MEMBERSHIP_TYPE_SHORT, PERIOD_LABELS } from "@/lib/applications/form-schema";
+import { isMembershipType, isPeriod, membershipEndDate, type MembershipType, type Period } from "@/lib/applications/validation";
+import { fetchQuote, formatEgp, type Quote } from "@/lib/memberships/quote";
+import { quoteSummaryLines } from "@/lib/memberships/summary";
 
 export interface GeneratedPdfResult {
   blob: Blob;
@@ -12,32 +13,34 @@ export interface GeneratedPdfResult {
 
 export type ApplicationPdfPerson = {
   name?: string | null;
-  fullName?: string | null;
-  full_name?: string | null;
-  relative?: string | null;
-  relation?: string | null;
-  mobile?: string | null;
-  [key: string]: unknown;
+  /** Missing = same as the application (pack). */
+  period?: string | null;
+  membership_type?: string | null;
+  start_date?: string | null;
 };
 
 export interface ApplicationPdfInput {
   full_name: string;
   unit_number: string;
-  date_of_birth?: string | null;
-  nationality?: string | null;
-  mobile?: string | null;
-  email?: string | null;
   period?: string | null;
   membership_type?: string | null;
   user_type?: string | null;
+  start_date?: string | null;
+  additional_only?: boolean | null;
   partner_name?: string | null;
-  partner_nationality?: string | null;
-  partner_mobile?: string | null;
-  partner_email?: string | null;
   additional_persons?: ApplicationPdfPerson[] | null;
   created_at?: string | null;
   submission_date?: string | null;
   status?: string | null;
+}
+
+const SHORT_DATE = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "2-digit", month: "short", year: "numeric" });
+function shortDay(day: string | null | undefined): string {
+  return day ? SHORT_DATE.format(new Date(`${day}T00:00:00Z`)) : "";
+}
+function rangeLabel(start: string | null | undefined, period: string | null | undefined): string {
+  if (!start || !isPeriod(period)) return "";
+  return `${shortDay(start)} - ${shortDay(membershipEndDate(start, period))}`;
 }
 
 export interface ApplicationPdfOptions {
@@ -52,14 +55,7 @@ export interface ApplicationPdfOptions {
  */
 async function loadTemplateBytes(): Promise<Uint8Array> {
   if (typeof window !== "undefined") {
-    // Try primary blank template path, fallback if needed
-    let res = await fetch("/ClubHouse_Form_2026_Blank.pdf");
-    if (!res.ok) {
-      res = await fetch("/templates/new%20template/ClubHouse_Form_2026_Blank.pdf");
-    }
-    if (!res.ok) {
-      res = await fetch("/Clubhouse_form_2026.pdf");
-    }
+    const res = await fetch("/ClubHouse_Form_2026_Blank.pdf");
     if (!res.ok) {
       throw new Error(`Failed to load PDF template: HTTP ${res.status}`);
     }
@@ -81,11 +77,11 @@ async function loadTemplateBytes(): Promise<Uint8Array> {
 /**
  * Generates the official completed application PDF by populating the template.
  * Strictly 1 single page layout with 3 visual rows in additional members table.
- * Adheres strictly to the provided field_map.json coordinates.
+ * Coordinates come from docs/pdf-field-map.json.
  */
 export async function generateApplicationPdf(
   values: ApplicationPdfInput,
-  pricing?: PricingData | null,
+  quote?: Quote | null,
   options?: ApplicationPdfOptions,
 ): Promise<GeneratedPdfResult> {
   const templateBytes = await loadTemplateBytes();
@@ -104,7 +100,7 @@ export async function generateApplicationPdf(
   const secondaryInk = rgb(0.32, 0.38, 0.46);
   const brandBlue = rgb(0.08, 0.22, 0.52);
 
-  // Helper: Convert top-left coordinates (from field_map.json) to PDF bottom-left
+  // Helper: Convert top-left coordinates (docs/pdf-field-map.json) to PDF bottom-left
   const getPdfBox = (field: { x: number; y: number; w: number; h: number }) => {
     return {
       x: field.x,
@@ -172,15 +168,20 @@ export async function generateApplicationPdf(
     });
   };
 
-  // Calculate Headcount
+  // People and their effective membership (missing keys = same as the pack)
+  const packType = isMembershipType(values.membership_type) ? values.membership_type : null;
+  const packPeriod = isPeriod(values.period) ? values.period : null;
   const partnerCount = values.partner_name && values.partner_name.trim() !== "" ? 1 : 0;
-  const additional = values.additional_persons || [];
-  const applicantsList = additional
-    .map((p) => ({
-      name: (p.name || p.fullName || p.full_name || "").trim(),
-      relative: (p.relative || p.relation || "").trim(),
-      mobile: (p.mobile || "").trim(),
-    }))
+  const applicantsList = (values.additional_persons || [])
+    .map((p) => {
+      const period = (isPeriod(p.period) ? p.period : packPeriod) as Period | null;
+      const type = (isMembershipType(p.membership_type) ? p.membership_type : packType) as MembershipType | null;
+      return {
+        name: (p.name || "").trim(),
+        membership: [type ? MEMBERSHIP_TYPE_SHORT[type] : "", period ? PERIOD_LABELS[period] : ""].filter(Boolean).join(" · "),
+        dates: rangeLabel(p.start_date || values.start_date, period),
+      };
+    })
     .filter((p) => p.name.length > 0);
   const totalHeadcount = 1 + partnerCount + applicantsList.length;
 
@@ -200,48 +201,64 @@ export async function generateApplicationPdf(
   const dateBox = getPdfBox({ x: 73.2, y: 142.6, w: 130.4, h: 25.5 });
   drawInBox(dateBox, dateStr, 10, true, "left");
 
-  // Resolve Pricing
-  let resolvedPricing = pricing;
-  if (!resolvedPricing && values.membership_type && values.period) {
-    try {
-      const calcResult = await calculateApplicationPricing({
-        membershipType: values.membership_type as MembershipType,
-        period: values.period as Period,
-        people: totalHeadcount,
-      });
-      if (calcResult.ok) {
-        resolvedPricing = calcResult.data;
-      }
-    } catch {
-      // Offline fallback
-    }
+  // Resolve pricing (database rules) when the caller has none
+  let resolvedQuote = quote ?? null;
+  if (!resolvedQuote && packType && packPeriod) {
+    const result = await fetchQuote({
+      membershipType: packType,
+      period: packPeriod,
+      hasPartner: partnerCount === 1,
+      additional: (values.additional_persons || []).map((p) => ({
+        period: isPeriod(p.period) ? p.period : "",
+        membership_type: isMembershipType(p.membership_type) ? p.membership_type : "",
+      })),
+      additionalOnly: Boolean(values.additional_only),
+    });
+    if (result.ok) resolvedQuote = result.quote;
   }
 
-  // 1. Metadata Note (Top Right Header)
+  // 1. Notes (top right): headcount + pack dates, one line per priced group, total incl. VAT
   // Box: { x: 292, y: 142.6, w: 260.8, h: 31.2 }
   const metaBox = getPdfBox({ x: 292, y: 142.6, w: 260.8, h: 31.2 });
-  const memKey = values.membership_type as MembershipType;
-  const packageLabel = (memKey && MEMBERSHIP_TYPE_LABELS[memKey]) || values.membership_type || "Clubhouse Pass";
-  const periodKey = values.period as Period;
-  const durationLabel = (periodKey && PERIOD_LABELS[periodKey]) || values.period || "Standard";
+  const packDates = rangeLabel(values.start_date, packPeriod);
+  const header = `${totalHeadcount} ${totalHeadcount === 1 ? "Person" : "Persons"}${packDates ? ` | ${packDates}` : ""}${values.additional_only ? " | Additional only" : ""}`;
+  const summary = resolvedQuote ? quoteSummaryLines(resolvedQuote) : [];
+  const totalLine = resolvedQuote ? `Total incl. ${Math.round(resolvedQuote.vat_rate * 100)}% VAT: ${formatEgp(resolvedQuote.total_price)}` : "";
 
-  const metaLine1 = `Total: ${totalHeadcount} ${totalHeadcount === 1 ? "Person" : "Persons"} | ${packageLabel}`;
-  const metaLine2 = `Duration: ${durationLabel}${resolvedPricing ? ` | Total: ${resolvedPricing.total_price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EGP` : ""}`;
-
-  // Draw two clean lines inside metaBox
-  page.drawText(metaLine1, {
-    x: metaBox.x + 4,
-    y: metaBox.y + metaBox.h - 12,
-    size: 8.5,
-    font: fontBold,
-    color: brandBlue,
-  });
-  page.drawText(metaLine2, {
-    x: metaBox.x + 4,
-    y: metaBox.y + metaBox.h - 24,
-    size: 7.5,
-    font: fontRegular,
-    color: secondaryInk,
+  // Pack summary entries into as few rows as fit the box width, then size the font to the row count.
+  const maxW = metaBox.w - 8;
+  const packRows = (items: string[], size: number) => {
+    const rows: string[] = [];
+    for (const item of items) {
+      const last = rows[rows.length - 1];
+      if (last && fontRegular.widthOfTextAtSize(`${last}  |  ${item}`, size) <= maxW) rows[rows.length - 1] = `${last}  |  ${item}`;
+      else rows.push(item);
+    }
+    return rows;
+  };
+  let noteSize = 7;
+  let summaryRows = packRows(summary, noteSize);
+  while (2 + summaryRows.length > Math.floor((metaBox.h - 3) / (noteSize * 1.12)) && noteSize > 4.6) {
+    noteSize -= 0.3;
+    summaryRows = packRows(summary, noteSize);
+  }
+  const noteRows: Array<{ text: string; bold: boolean; color: typeof darkInk }> = [
+    { text: header, bold: true, color: brandBlue },
+    ...summaryRows.map((text) => ({ text, bold: false, color: secondaryInk })),
+    ...(totalLine ? [{ text: totalLine, bold: true, color: darkInk }] : []),
+  ];
+  const leading = noteSize * 1.12;
+  noteRows.forEach((row, i) => {
+    const font = row.bold ? fontBold : fontRegular;
+    let size = noteSize;
+    while (font.widthOfTextAtSize(row.text, size) > maxW && size > 4) size -= 0.2;
+    page.drawText(row.text, {
+      x: metaBox.x + 4,
+      y: metaBox.y + metaBox.h - 2 - leading * (i + 1),
+      size,
+      font,
+      color: row.color,
+    });
   });
 
   // 2. User Type Checkboxes
@@ -285,16 +302,11 @@ export async function generateApplicationPdf(
   // 4. Personal Information
   drawInBox(getPdfBox({ x: 99.4, y: 222.5, w: 391.9, h: 17 }), values.full_name, 10, true);
   drawInBox(getPdfBox({ x: 111, y: 245.7, w: 389.3, h: 17 }), values.unit_number, 10, true);
-  drawInBox(getPdfBox({ x: 102.1, y: 292.2, w: 411.2, h: 17 }), values.nationality || "—", 9.5, true);
-  drawInBox(getPdfBox({ x: 84.4, y: 315.4, w: 428.6, h: 17 }), values.mobile || "—", 9.5, true);
-  drawInBox(getPdfBox({ x: 78.9, y: 338.6, w: 438.9, h: 17 }), values.email || "—", 9.5, true);
+  // Nationality, mobile and email are no longer collected (2026-12); their template boxes stay blank.
 
   // 5. Family Details (Partner)
   if (values.partner_name && values.partner_name.trim() !== "") {
     drawInBox(getPdfBox({ x: 155.1, y: 383.1, w: 340.3, h: 17 }), values.partner_name, 10, true);
-    drawInBox(getPdfBox({ x: 136.1, y: 406.3, w: 377.2, h: 17 }), values.partner_nationality || "—", 9.5, true);
-    drawInBox(getPdfBox({ x: 118.4, y: 429.6, w: 394.6, h: 17 }), values.partner_mobile || "—", 9.5, true);
-    drawInBox(getPdfBox({ x: 112.9, y: 452.8, w: 404.8, h: 17 }), values.partner_email || "—", 9.5, true);
   }
 
   // 3. "Additional Child/Adult" Table Logic (CRITICAL)
@@ -327,15 +339,15 @@ export async function generateApplicationPdf(
       if (person) {
         drawInBox(row.index, String(i + 1), 9, true, "center");
         drawInBox(row.name, person.name, 9, true, "left");
-        drawInBox(row.relative, person.relative || "—", 8.5, false, "left");
-        drawInBox(row.mobile, person.mobile || "—", 8.5, false, "left");
+        // Template columns "Relative" / "Mobile" now carry the person's membership and dates.
+        drawInBox(row.relative, person.membership || "—", 8.5, false, "left");
+        drawInBox(row.mobile, person.dates || "—", 8, false, "left");
       }
     });
   } else {
     // More than 3 additional persons (up to 20):
-    // Distribute into the 3 visual rows, concatenate names with dashes,
-    // ensure Relative column strictly has relationship terms in matching order,
-    // and limit Mobile column to max 3 primary phone numbers.
+    // Distribute into the 3 visual rows and concatenate names, memberships and
+    // dates with dashes, in matching order.
     const buckets: Array<typeof applicantsList> = [[], [], []];
     applicantsList.forEach((person, idx) => {
       buckets[idx % 3].push(person);
@@ -353,15 +365,13 @@ export async function generateApplicationPdf(
         const nameFontSize = bucket.length > 3 ? 7.2 : 7.8;
         drawInBox(row.name, concatenatedNames, nameFontSize, true, "left");
 
-        // Column 2: Strictly ONLY relationship terms in matching order
-        const concatenatedRelatives = bucket.map((p) => p.relative || "—").join(" - ");
-        const relFontSize = bucket.length > 3 ? 7.0 : 7.5;
-        drawInBox(row.relative, concatenatedRelatives, relFontSize, false, "left", secondaryInk);
+        // Column 2: memberships in matching order
+        const memberships = bucket.map((p) => p.membership || "—").join(" - ");
+        drawInBox(row.relative, memberships, bucket.length > 3 ? 6.5 : 7, false, "left", secondaryInk);
 
-        // Column 3: Truncate/limit to maximum 3 primary phone numbers
-        const phones = bucket.map((p) => p.mobile).filter((m): m is string => Boolean(m && m.trim() !== ""));
-        const primaryPhones = phones.slice(0, 3).join(" - ");
-        drawInBox(row.mobile, primaryPhones || "—", 7.5, false, "left", secondaryInk);
+        // Column 3: date ranges in matching order (deduplicated when everyone shares them)
+        const ranges = [...new Set(bucket.map((p) => p.dates).filter(Boolean))].join(" - ");
+        drawInBox(row.mobile, ranges || "—", 6.5, false, "left", secondaryInk);
       }
     });
   }
@@ -369,11 +379,8 @@ export async function generateApplicationPdf(
   // 7. Total Fees
   // Box: { x: 102.2, y: 602.3, w: 119.1, h: 18.4 }
   const feeBox = getPdfBox({ x: 102.2, y: 602.3, w: 119.1, h: 18.4 });
-  if (resolvedPricing && resolvedPricing.total_price > 0) {
-    const formattedFee = `${resolvedPricing.total_price.toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })} EGP`;
+  if (resolvedQuote && resolvedQuote.total_price > 0) {
+    const formattedFee = formatEgp(resolvedQuote.total_price);
     drawInBox(feeBox, formattedFee, 9.5, true, "center", brandBlue);
   } else {
     drawInBox(feeBox, "Upon Review", 9, true, "center", darkInk);

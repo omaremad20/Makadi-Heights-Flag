@@ -201,7 +201,8 @@ begin
   update public.applications set partner_name = 'Sarah Tester', nationality = 'Egyptian', email = 'new@example.com' where id = v_id;
   if (select status from public.applications where id = v_id) <> 'approved' then raise exception 'partner rename reset approval'; end if;
 
-  update public.applications set partner_name = null where id = v_id;          -- remove partner
+  -- removing the partner also removes the additional persons (no pack for two otherwise)
+  update public.applications set partner_name = null, additional_persons = null where id = v_id;
   if (select status from public.applications where id = v_id) <> 'pending' then raise exception 'removing partner kept approval'; end if;
   update public.applications set status = 'approved' where id = v_id;
   update public.applications set partner_name = 'Back Partner' where id = v_id;  -- add partner

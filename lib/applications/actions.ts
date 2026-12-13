@@ -3,10 +3,10 @@
 import { revalidatePath } from "next/cache";
 
 import { getAdminContext } from "@/lib/auth/require-admin";
-import { applicationFormSchema, toApplicationPayload } from "@/lib/applications/form-schema";
+import { createApplicationFormSchema, databaseRuleMessage, toApplicationPayload } from "@/lib/applications/form-schema";
 import { APPLICATION_STATUSES, type ApplicationStatusValue } from "@/lib/applications/list-params";
 import type { ActionResult, ApplicationDetail } from "@/lib/applications/types";
-import { validateApplication } from "@/lib/applications/vaildation";
+import { validateApplication } from "@/lib/applications/validation";
 import { PHOTO_BUCKET } from "@/lib/photos/constants";
 import { isPersonKey, isPhotoExtension, isPhotoPath, isUuid } from "@/lib/photos/validation";
 import { getApplicationDetail } from "@/lib/services/applications/applications.service";
@@ -79,8 +79,18 @@ export async function updateApplicationAction(
   const ctx = await getAdminContext();
   if (!ctx) return FORBIDDEN;
 
-  // Same rules as the public form (and the database CHECK constraints).
-  const parsed = applicationFormSchema.safeParse(values);
+  const { data: current, error: readErr } = await ctx.supabase
+    .from("applications")
+    .select("status, additional_persons, start_date")
+    .eq("id", id)
+    .maybeSingle();
+  if (readErr) return { ok: false, code: "failed", message: "The application couldn’t be loaded. Try again." };
+  if (!current) return { ok: false, code: "not_found", message: "Application not found." };
+
+  // Same rules as the create forms (and the database trigger). Hidden durations stay
+  // valid on edits; the From date is required once the application has one.
+  const options = { mode: "admin" as const, requireStartDate: Boolean(current.start_date) };
+  const parsed = createApplicationFormSchema(options).safeParse(values);
   if (!parsed.success) {
     const fieldErrors: Record<string, string> = {};
     for (const issue of parsed.error.issues) {
@@ -89,16 +99,8 @@ export async function updateApplicationAction(
     }
     return { ok: false, code: "invalid", message: "Some details need attention.", fieldErrors };
   }
-  const checked = validateApplication(toApplicationPayload(parsed.data));
+  const checked = validateApplication(toApplicationPayload(parsed.data), options);
   if (!checked.ok) return { ok: false, code: "invalid", message: "Some details need attention." };
-
-  const { data: current, error: readErr } = await ctx.supabase
-    .from("applications")
-    .select("status, additional_persons")
-    .eq("id", id)
-    .maybeSingle();
-  if (readErr) return { ok: false, code: "failed", message: "The application couldn’t be loaded. Try again." };
-  if (!current) return { ok: false, code: "not_found", message: "Application not found." };
 
   // Keep each existing person's id (identity + photo). Unknown ids are dropped,
   // so the database assigns a fresh id to genuinely new people.
@@ -120,13 +122,11 @@ export async function updateApplicationAction(
       user_type: v.user_type,
       full_name: v.full_name,
       unit_number: v.unit_number,
-      mobile: v.mobile,
-      email: v.email,
-      nationality: v.nationality,
+      start_date: v.start_date,
+      additional_only: v.additional_only,
       partner_name: v.partner_name,
-      partner_nationality: v.partner_nationality,
-      partner_mobile: v.partner_mobile,
-      partner_email: v.partner_email,
+      // Legacy partner contact columns must be empty without a partner (applications_partner_requires_name_chk).
+      ...(v.partner_name ? {} : { partner_nationality: null, partner_mobile: null, partner_email: null }),
       additional_persons: additional,
     })
     .eq("id", id)
@@ -136,9 +136,13 @@ export async function updateApplicationAction(
 
   if (error) {
     console.error("[applications] update failed", error.code, error.message);
-    const invalid = ["23514", "23502", "22P02"].includes(error.code);
+    const invalid = ["PT422", "23514", "23502", "22P02"].includes(error.code);
     return invalid
-      ? { ok: false, code: "invalid", message: "Some details were not accepted. Check them and try again." }
+      ? {
+          ok: false,
+          code: "invalid",
+          message: databaseRuleMessage(error.message) ?? "Some details were not accepted. Check them and try again.",
+        }
       : { ok: false, code: "failed", message: "The changes couldn’t be saved. Try again." };
   }
   if (!data) return CONFLICT;
@@ -202,6 +206,22 @@ export async function confirmPhotoReplacementAction(path: string): Promise<Actio
     if (error.code === "PT409") return { ok: false, code: "conflict", message: "This photo was already saved or didn’t finish uploading." };
     return { ok: false, code: "failed", message: "The photo couldn’t be saved. Try again." };
   }
+  revalidatePath(PATH);
+  return { ok: true };
+}
+
+/** Removes a person's current photo (admins only). The object is deleted by the nightly purge. */
+export async function removePhotoAction(applicationId: string, personKey: string): Promise<ActionResult> {
+  if (!isUuid(applicationId) || !isPersonKey(personKey)) return { ok: false, code: "invalid", message: "Invalid photo request." };
+  const ctx = await getAdminContext();
+  if (!ctx) return FORBIDDEN;
+
+  const { data, error } = await ctx.supabase.rpc("admin_remove_photo", { p_application_id: applicationId, p_person_key: personKey });
+  if (error) {
+    console.error("[photos] admin remove failed", error.code);
+    return error.code === "42501" ? FORBIDDEN : { ok: false, code: "failed", message: "The photo couldn’t be removed. Try again." };
+  }
+  if (data !== true) return { ok: false, code: "not_found", message: "There is no photo to remove." };
   revalidatePath(PATH);
   return { ok: true };
 }

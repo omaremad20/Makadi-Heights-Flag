@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { ApplicationForm } from "@/components/applications/application-form";
+import { getMembershipDurations } from "@/lib/memberships/durations.server";
 
 export const metadata: Metadata = {
   title: "Membership Application | THE-FLAG Makadi Heights",
@@ -8,7 +9,8 @@ export const metadata: Metadata = {
     "Apply for Makadi Heights clubhouse and beach membership online. Official form submission with instant PDF generation. No account needed.",
 };
 
-export default function ApplyPage() {
+export default async function ApplyPage() {
+  const durations = await getMembershipDurations();
   return (
     <main className="force-light min-h-dvh bg-brand-bg font-brand-body text-neutral-900">
       <div className="mx-auto w-full max-w-5xl px-5 pb-16 pt-10 sm:px-8 sm:pt-16">
@@ -20,7 +22,7 @@ export default function ApplyPage() {
             Fill in your details to apply for clubhouse and beach membership at Makadi Heights. You don’t need an account. Fields marked * are required.
           </p>
         </header>
-        <ApplicationForm />
+        <ApplicationForm mode="public" durations={durations} />
       </div>
     </main>
   );

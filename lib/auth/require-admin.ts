@@ -1,8 +1,8 @@
 import "server-only";
 
-import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 
-type ServerClient = Awaited<ReturnType<typeof createClient>>;
+type ServerClient = Awaited<ReturnType<typeof getSessionUser>>["supabase"];
 
 export type AdminContext = { supabase: ServerClient; userId: string; email: string | null };
 
@@ -14,10 +14,7 @@ export type AdminContext = { supabase: ServerClient; userId: string; email: stri
  * approved admin (including employees and signed-out users).
  */
 export async function getAdminContext(): Promise<AdminContext | null> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { supabase, user } = await getSessionUser();
   if (!user) return null;
 
   const { data, error } = await supabase.rpc("is_active_approved_admin");

@@ -9,7 +9,7 @@ import {
   nextDay,
   parseApplicationListParams,
 } from "../lib/applications/list-params.ts";
-import { wouldRequireRereview, type RereviewSnapshot } from "../lib/applications/rereview.ts";
+import { wouldRequireRereview, type RereviewPerson, type RereviewSnapshot } from "../lib/applications/rereview.ts";
 import { buildSearchFilter, escapeLike, quotePostgrestValue } from "../lib/applications/search-filter.ts";
 
 describe("search filter (PostgREST injection)", () => {
@@ -105,6 +105,13 @@ describe("CSV export", () => {
 });
 
 describe("re-review warning mirrors the database rule", () => {
+  const person = (id: string | null, extra: Partial<RereviewPerson> = {}): RereviewPerson => ({
+    id,
+    period: null,
+    membership_type: null,
+    start_date: null,
+    ...extra,
+  });
   const base: RereviewSnapshot = {
     status: "approved",
     period: "month",
@@ -112,11 +119,13 @@ describe("re-review warning mirrors the database rule", () => {
     user_type: "owner",
     unit_number: "A-1",
     partner_name: "Sara Test",
-    additional_person_ids: ["a", "b"],
+    start_date: "2027-03-01",
+    additional_only: false,
+    additional_persons: [person("a"), person("b")],
   };
   it("keeps approval for corrections", () => {
     assert.equal(wouldRequireRereview(base, { ...base, partner_name: "Sarah Test" }), false);
-    assert.equal(wouldRequireRereview(base, { ...base, additional_person_ids: ["b", "a"] }), false);
+    assert.equal(wouldRequireRereview(base, { ...base, additional_persons: [person("b"), person("a")] }), false);
   });
   it("resets for eligibility changes", () => {
     for (const change of [
@@ -125,9 +134,13 @@ describe("re-review warning mirrors the database rule", () => {
       { user_type: null },
       { unit_number: "A-2" },
       { partner_name: null },
-      { additional_person_ids: ["a"] },
-      { additional_person_ids: ["a", "b", null] },
-      { additional_person_ids: ["a", "c"] },
+      { start_date: "2027-03-02" },
+      { additional_only: true },
+      { additional_persons: [person("a")] },
+      { additional_persons: [person("a"), person("b"), person(null)] },
+      { additional_persons: [person("a"), person("c")] },
+      { additional_persons: [person("a", { period: "week" }), person("b")] },
+      { additional_persons: [person("a"), person("b", { start_date: "2027-03-05" })] },
     ]) {
       assert.equal(wouldRequireRereview(base, { ...base, ...change }), true, JSON.stringify(change));
     }

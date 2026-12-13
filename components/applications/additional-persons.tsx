@@ -1,45 +1,64 @@
 "use client";
 
-import { type ComponentProps } from "react";
-import { useFieldArray, useFormContext } from "react-hook-form";
+import { Controller, useFieldArray, useFormContext, useWatch } from "react-hook-form";
 
 import { CONTROL_CLASS, FormField } from "@/components/applications/form-field";
-import { PhoneField } from "@/components/applications/phone-field";
+import { DateRangeField, DurationSelect, MembershipTypeSelect } from "@/components/applications/membership-fields";
 import { PhotoPicker } from "@/components/applications/photo-picker";
 import { Input } from "@/components/ui/input";
-import type { ApplicationFormValues } from "@/lib/applications/form-schema";
+import { MEMBERSHIP_TYPE_LABELS, PERIOD_LABELS, type ApplicationFormValues } from "@/lib/applications/form-schema";
+import type { FormMode } from "@/lib/applications/validation";
+import type { MembershipDuration } from "@/lib/memberships/durations";
 
-export function AdditionalPersons() {
+/**
+ * Additional people: name + optional photo for everyone. Admins can also give a
+ * person their own membership, duration and From date (shorter/lower than the
+ * pack and inside its dates, unless "additional only" pricing is on).
+ */
+export function AdditionalPersons({
+  mode,
+  durations,
+  showPhotos = true,
+}: {
+  mode: FormMode;
+  durations: readonly MembershipDuration[];
+  showPhotos?: boolean;
+}) {
   const {
     control,
     register,
     formState: { errors },
   } = useFormContext<ApplicationFormValues>();
-  const { fields } = useFieldArray({
+  const { fields } = useFieldArray({ control, name: "additional_persons", keyName: "fieldKey" });
+  const [packType, packPeriod, additionalOnly] = useWatch({
     control,
-    name: "additional_persons",
+    name: ["membership_type", "period", "additional_only"],
   });
+  const persons = useWatch({ control, name: "additional_persons" });
 
-  const listError =
-    errors.additional_persons?.root?.message ??
-    errors.additional_persons?.message;
+  const isAdmin = mode === "admin";
+  const listError = errors.additional_persons?.root?.message ?? errors.additional_persons?.message;
 
   return (
     <div className="grid gap-4 sm:col-span-2">
-      {fields.length === 0 && (
-        <p className="text-sm text-neutral-600">No additional members added.</p>
-      )}
+      {fields.length === 0 && <p className="text-sm text-neutral-600">No additional members added.</p>}
 
       {fields.length > 0 && (
         <ul className="grid gap-4">
           {fields.map((field, index) => {
             const row = errors.additional_persons?.[index];
             const n = index + 1;
+            const personPeriod = persons?.[index]?.period || packPeriod;
             return (
-              <li key={field.id}>
-                <fieldset className="grid gap-4 rounded-lg border border-border p-4 sm:grid-cols-2">
+              <li key={field.fieldKey}>
+                <fieldset className="grid gap-4 rounded-lg border border-border bg-white/60 p-4 sm:grid-cols-2">
                   <legend className="px-1 text-sm font-medium text-neutral-900">
                     Additional Member {n}
+                    {!isAdmin && packType && packPeriod && (
+                      <span className="ml-2 font-normal text-neutral-500">
+                        {MEMBERSHIP_TYPE_LABELS[packType]} · {PERIOD_LABELS[packPeriod]}
+                      </span>
+                    )}
                   </legend>
 
                   <FormField
@@ -48,40 +67,72 @@ export function AdditionalPersons() {
                     required
                     hint="First and last name"
                     error={row?.name?.message}
+                    className="sm:col-span-2"
                   >
                     {(a11y) => (
-                      <ControlInput
+                      <Input
                         {...a11y}
                         autoComplete="off"
+                        className={CONTROL_CLASS}
                         {...register(`additional_persons.${index}.name`)}
                       />
                     )}
                   </FormField>
 
-                  <FormField
-                    id={`person-${index}-relative`}
-                    label="Relative"
-                    optional
-                    error={row?.relative?.message}
-                  >
-                    {(a11y) => (
-                      <ControlInput
-                        {...a11y}
-                        autoComplete="off"
-                        placeholder="e.g. Son, Daughter, Brother"
-                        {...register(`additional_persons.${index}.relative`)}
+                  {isAdmin && (
+                    <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
+                      <Controller
+                        control={control}
+                        name={`additional_persons.${index}.membership_type`}
+                        render={({ field: f }) => (
+                          <MembershipTypeSelect
+                            id={`person-${index}-type`}
+                            label="Membership"
+                            value={f.value}
+                            onChange={f.onChange}
+                            onBlur={f.onBlur}
+                            sameAsLabel="Same as the pack"
+                            maxType={additionalOnly ? undefined : packType}
+                            error={row?.membership_type?.message}
+                          />
+                        )}
                       />
-                    )}
-                  </FormField>
+                      <Controller
+                        control={control}
+                        name={`additional_persons.${index}.period`}
+                        render={({ field: f }) => (
+                          <DurationSelect
+                            id={`person-${index}-period`}
+                            label="Duration"
+                            value={f.value}
+                            onChange={f.onChange}
+                            onBlur={f.onBlur}
+                            durations={durations}
+                            sameAsLabel="Same as the pack"
+                            error={row?.period?.message}
+                          />
+                        )}
+                      />
+                      <Controller
+                        control={control}
+                        name={`additional_persons.${index}.start_date`}
+                        render={({ field: f }) => (
+                          <DateRangeField
+                            id={`person-${index}-start`}
+                            value={f.value}
+                            onChange={f.onChange}
+                            onBlur={f.onBlur}
+                            period={personPeriod || null}
+                            placeholderHint="Empty = same as the pack"
+                            error={row?.start_date?.message}
+                          />
+                        )}
+                      />
+                    </div>
+                  )}
 
-                  <PhoneField
-                    id={`person-${index}-mobile`}
-                    name={`additional_persons.${index}.mobile`}
-                    label="Mobile"
-                    optional
-                    className="sm:col-span-2"
-                  />
-                  <PhotoPicker slot={`additional:${index}`} personLabel={`Additional Member ${n}`} />
+                  {showPhotos && <PhotoPicker slot={`additional:${index}`} personLabel={`Additional Member ${n}`} />}
+                  {row?.message && <p className="text-sm text-destructive sm:col-span-2">{row.message}</p>}
                 </fieldset>
               </li>
             );
@@ -92,9 +143,4 @@ export function AdditionalPersons() {
       {listError && <p className="text-sm text-destructive">{listError}</p>}
     </div>
   );
-}
-
-// Keeps the repeated control styling in one place.
-function ControlInput(props: ComponentProps<"input">) {
-  return <Input {...props} className={CONTROL_CLASS} />;
 }

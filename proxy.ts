@@ -6,20 +6,22 @@ import {
 } from "@/app/dashboard/access";
 import { resolveAccessGate } from "./lib/services/auth/access-gate";
 
-type AccessStatusRow = {
+type AccessRow = {
+  role: string | null;
   is_active: boolean | null;
   approved: boolean | null;
 };
 
 /**
- * Admin-only dashboard areas (prefix match, so nested routes such as
- * /dashboard/applications/export are covered). Pages, server actions and route
- * handlers also check is_active_approved_admin() themselves, and RLS enforces
- * it in the database; this redirect is only the first layer.
+ * Admin-only dashboard areas (prefix match). Employees may open
+ * /dashboard/applications (price lists) and /dashboard/applications/new
+ * (create an application); the page shows them only those. Pages, server
+ * actions and route handlers also check access themselves, and RLS enforces it
+ * in the database; this redirect is only the first layer.
  */
 const ADMIN_ONLY_PREFIXES = [
   "/dashboard/profiles",
-  "/dashboard/applications",
+  "/dashboard/applications/export",
   "/dashboard/menu",
 ];
 
@@ -88,7 +90,7 @@ export async function proxy(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   /*
-   * Access status (is_active / approved).
+   * Role + access status (is_active / approved) in ONE database call.
    *
    * Read through the SECURITY DEFINER rpc, NOT from `profiles`:
    * profiles RLS intentionally hides the row from unapproved/inactive users.
@@ -96,8 +98,8 @@ export async function proxy(request: NextRequest) {
    */
   const { data: status } = user
     ? await supabase
-        .rpc("get_my_access_status")
-        .maybeSingle<AccessStatusRow>()
+        .rpc("get_my_dashboard_access")
+        .maybeSingle<AccessRow>()
     : { data: null };
 
   const pathname = normalizePath(request.nextUrl.pathname);
@@ -130,17 +132,13 @@ export async function proxy(request: NextRequest) {
    * Dashboard protection (active + approved users only reach this point).
    */
   if (isDashboardPath(pathname)) {
-    const { data: profile, error } = await supabase
-      .from("profiles")
-      .select("role, is_active, approved")
-      .eq("id", user!.id)
-      .maybeSingle();
+    const profile = status;
 
     /*
      * Missing profile / database error / inactive user:
      * dashboard is completely unavailable.
      */
-    if (error || !profile || profile.is_active !== true) {
+    if (!profile || profile.is_active !== true) {
       return redirectWithCookies(
         request,
         DASHBOARD_DENIED_PATH,

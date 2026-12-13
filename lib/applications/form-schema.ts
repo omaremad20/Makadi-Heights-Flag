@@ -1,4 +1,3 @@
-import { isValidPhoneNumber } from "libphonenumber-js/max";
 import { z } from "zod";
 
 import {
@@ -8,10 +7,12 @@ import {
   PERIODS,
   USER_TYPES,
   validateApplication,
+  type FormMode,
   type MembershipType,
   type Period,
   type UserType,
-} from "@/lib/applications/vaildation";
+  type ValidateOptions,
+} from "@/lib/applications/validation";
 
 /** Human-readable labels. The submitted values are the exact database enum values. */
 export const PERIOD_LABELS: Record<Period, string> = {
@@ -23,17 +24,16 @@ export const PERIOD_LABELS: Record<Period, string> = {
   "1year": "1 Year",
 };
 
-/** Supported membership types and user-friendly labels. */
 export const MEMBERSHIP_TYPE_LABELS: Record<MembershipType, string> = {
   clubhouse_only: "Clubhouse Only",
   clubhouse_and_beach: "Clubhouse & Beach",
 };
 
-/**
- * Frontend-only availability. These stay in the database enum and in the selector (disabled),
- * but cannot be chosen or submitted from this form.
- */
-export const UNAVAILABLE_PERIODS: readonly Period[] = ["6months", "1year"];
+/** Short labels for tight places (PDF notes, tables). */
+export const MEMBERSHIP_TYPE_SHORT: Record<MembershipType, string> = {
+  clubhouse_only: "Clubhouse",
+  clubhouse_and_beach: "C&B",
+};
 
 export const USER_TYPE_LABELS: Record<UserType, string> = {
   owner: "Owner",
@@ -42,108 +42,80 @@ export const USER_TYPE_LABELS: Record<UserType, string> = {
 };
 
 /**
- * Form state is all strings (what inputs produce). The rules themselves live in
- * lib/applications/validation.ts, which mirrors the database CHECK constraints,
- * so Zod only delegates to it. One rule set, no drift.
+ * Form state is all strings/booleans (what inputs produce). The rules live in
+ * lib/applications/validation.ts (mirrors the database), so Zod only
+ * delegates to it. One rule set, no drift.
  */
 const personSchema = z.object({
-  /** Database person id. Only used by the admin edit form; never sent by the public form. */
+  /** Database person id. Only used when editing; never sent by the create forms. */
   id: z.string().optional(),
   name: z.string(),
-  relative: z.string(),
-  mobile: z.string(),
+  /** "" = same as the pack. Admin only. */
+  period: z.union([z.enum(PERIODS), z.literal("")]),
+  membership_type: z.union([z.enum(MEMBERSHIP_TYPES), z.literal("")]),
+  start_date: z.string(),
 });
 
-export const applicationFormSchema = z
-  .object({
-    period: z.enum(PERIODS),
-    membership_type: z.enum(MEMBERSHIP_TYPES),
-    user_type: z.union([z.enum(USER_TYPES), z.literal("")]),
-    full_name: z.string(),
-    unit_number: z.string(),
-    mobile: z.string(),
-    email: z.string(),
-    nationality: z.string(),
-    partner_name: z.string(),
-    partner_nationality: z.string(),
-    partner_mobile: z.string(),
-    partner_email: z.string(),
-    additional_persons: z.array(personSchema),
-  })
-  .superRefine((values, ctx) => {
-    const payload = toApplicationPayload(values);
-    const result = validateApplication(payload);
-    const errors: Record<string, string> = result.ok
-      ? {}
-      : { ...result.errors };
+const baseSchema = z.object({
+  period: z.enum(PERIODS),
+  membership_type: z.enum(MEMBERSHIP_TYPES),
+  user_type: z.union([z.enum(USER_TYPES), z.literal("")]),
+  start_date: z.string(),
+  full_name: z.string(),
+  unit_number: z.string(),
+  has_partner: z.boolean(),
+  partner_name: z.string(),
+  additional_only: z.boolean(),
+  additional_persons: z.array(personSchema),
+});
 
-    // On top of the DB's E.164 shape rule: the number must be a real number for its country.
-    const phones: [string, string][] = [
-      ["mobile", payload.mobile || ""],
-      ["partner_mobile", payload.partner_mobile || ""],
-      ...payload.additional_persons.map((p, i): [string, string] => [
-        `additional_persons[${i}].mobile`,
-        p.mobile || "",
-      ]),
-    ];
-    for (const [field, value] of phones) {
-      if (value !== "" && !(field in errors) && !isValidPhoneNumber(value))
-        errors[field] = "invalid_phone";
-    }
+export type ApplicationFormValues = z.infer<typeof baseSchema>;
+export type PersonFormValues = z.infer<typeof personSchema>;
 
-    if (UNAVAILABLE_PERIODS.includes(values.period))
-      errors.period = "unavailable_period";
+export const EMPTY_PERSON: PersonFormValues = { name: "", period: "", membership_type: "", start_date: "" };
 
+export function createApplicationFormSchema(options: ValidateOptions) {
+  return baseSchema.superRefine((values, ctx) => {
+    const result = validateApplication(toApplicationPayload(values), options);
+    const errors: Record<string, string> = result.ok ? {} : { ...result.errors };
+    if (values.has_partner && values.partner_name.trim() === "") errors.partner_name = "required";
     for (const [field, code] of Object.entries(errors)) {
-      ctx.addIssue({
-        code: "custom",
-        path: toPath(field),
-        message: messageFor(field, code),
-      });
+      ctx.addIssue({ code: "custom", path: toPath(field), message: messageFor(field, code) });
     }
   });
-
-export type ApplicationFormValues = z.infer<typeof applicationFormSchema>;
-
-/** The phone input already emits E.164; this also strips stray separators. The result must still be strict E.164. */
-export function normalizePhone(value: string): string {
-  return value.replace(/[\s().-]/g, "");
 }
 
-/** Form values -> the payload validateApplication() expects. */
+/** Form values -> the payload validateApplication() (and the server) expects. */
 export function toApplicationPayload(v: ApplicationFormValues) {
+  const partner = v.has_partner ? v.partner_name : "";
   return {
     period: v.period,
     membership_type: v.membership_type,
-    memebership_type: v.membership_type,
     user_type: v.user_type === "" ? null : v.user_type,
     full_name: v.full_name,
     unit_number: v.unit_number,
-    mobile: normalizePhone(v.mobile),
-    email: v.email,
-    nationality: v.nationality,
-    partner_name: v.partner_name,
-    partner_nationality: v.partner_nationality,
-    partner_mobile: normalizePhone(v.partner_mobile),
-    partner_email: v.partner_email,
+    start_date: v.start_date,
+    partner_name: partner,
+    additional_only: v.additional_only,
     // An empty list becomes null inside validateApplication (the DB rejects `[]`).
     additional_persons: v.additional_persons.map((p) => ({
       name: p.name,
-      relative: p.relative,
-      mobile: normalizePhone(p.mobile),
+      ...(p.period ? { period: p.period } : {}),
+      ...(p.membership_type ? { membership_type: p.membership_type } : {}),
+      ...(p.start_date ? { start_date: p.start_date } : {}),
     })),
   };
 }
 
-const PERSON_PATH =
-  /^additional_persons\[(\d+)\](?:\.(name|relative|mobile))?$/;
+export function schemaOptionsFor(mode: FormMode, activePeriods?: readonly Period[]): ValidateOptions {
+  return { mode, activePeriods, requireStartDate: true };
+}
+
+const PERSON_PATH = /^additional_persons\[(\d+)\](?:\.(name|period|membership_type|start_date))?$/;
 
 function toPath(field: string): (string | number)[] {
   const m = PERSON_PATH.exec(field);
-  if (m)
-    return m[2]
-      ? ["additional_persons", Number(m[1]), m[2]]
-      : ["additional_persons", Number(m[1])];
+  if (m) return m[2] ? ["additional_persons", Number(m[1]), m[2]] : ["additional_persons", Number(m[1])];
   return field === "_" ? [] : [field];
 }
 
@@ -152,36 +124,35 @@ const LIMITS: Record<string, [number, number]> = {
   full_name: [3, 64],
   partner_name: [3, 64],
   unit_number: [3, 32],
-  nationality: [1, 64],
-  partner_nationality: [1, 64],
   "person.name": [3, 32],
-  "person.relative": [3, 32],
 };
 
-function messageFor(field: string, code: string): string {
+export function messageFor(field: string, code: string): string {
   switch (code) {
     case "required":
-      return "This field is required.";
+      return field === "start_date" ? "Choose the start date." : "This field is required.";
     case "length": {
-      const [min, max] = LIMITS[
-        field.replace(/^additional_persons\[\d+\]\./, "person.")
-      ] ?? [1, 64];
-      return min <= 1
-        ? `Use ${max} characters or fewer.`
-        : `Use ${min} to ${max} characters.`;
+      const [min, max] = LIMITS[field.replace(/^additional_persons\[\d+\]\./, "person.")] ?? [1, 64];
+      return min <= 1 ? `Use ${max} characters or fewer.` : `Use ${min} to ${max} characters.`;
     }
     case "latin_name_only":
       return "Use Latin letters only. Spaces, hyphens and apostrophes are allowed.";
     case "two_latin_name_parts_required":
       return "Enter a first and last name in Latin letters, for example “Sara Ahmed”.";
-    case "invalid_phone":
-      return "Enter a valid phone number for the selected country.";
+    case "invalid_date":
+      return "Enter a valid date.";
     case "unavailable_period":
-      return "This membership period is currently unavailable.";
-    case "invalid_email":
-      return "Enter a valid email address.";
-    case "partner_name_required":
-      return "Partner’s name is required if other partner details are provided.";
+      return "This membership duration is currently unavailable.";
+    case "pack_for_two_required":
+      return "Additional people need a pack for two: add the partner first.";
+    case "additional_period_longer_than_pack":
+      return "An additional person’s duration can’t be longer than the pack’s.";
+    case "additional_type_higher_than_pack":
+      return "An additional person can’t have a higher membership than the pack.";
+    case "additional_dates_outside_pack":
+      return "These dates must fall inside the pack’s dates.";
+    case "admin_only":
+      return "Only admins can change this.";
     case "too_many":
       return `You can add up to ${MAX_ADDITIONAL_PERSONS} additional people.`;
     case "too_many_people":
@@ -190,5 +161,22 @@ function messageFor(field: string, code: string): string {
       return "Choose one of the available options.";
     default:
       return "Check this value and try again.";
+  }
+}
+
+/** Maps a database rule code (PT422 message) to a user-facing sentence. */
+export function databaseRuleMessage(code: string | undefined | null): string | null {
+  switch (code) {
+    case "pack_for_two_required":
+    case "additional_period_longer_than_pack":
+    case "additional_type_higher_than_pack":
+    case "additional_dates_outside_pack":
+      return messageFor("", code);
+    case "period_unavailable":
+      return messageFor("", "unavailable_period");
+    case "start_date_required":
+      return "Choose the start date.";
+    default:
+      return null;
   }
 }
