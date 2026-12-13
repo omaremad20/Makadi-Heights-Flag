@@ -42,3 +42,5 @@ next-env.d.ts
 
 # python bytecode (e2e scripts)
 __pycache__/
+# Supabase CLI local cache (project ref, pooler URL)
+supabase/.temp/
