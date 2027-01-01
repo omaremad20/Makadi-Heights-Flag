@@ -11,8 +11,8 @@
  *   1 person ............ pack for one, no additional persons.
  *   2+ persons .......... applicant + partner are the pack for two (same type,
  *                         period and dates as the application).
- *   additional person ... period <= pack period, type <= pack type, dates
- *                         inside the pack's dates (admin-only overrides).
+ *   additional person ... period <= pack period, the pack's type (a Clubhouse &
+ *                         Beach pack covers every type), dates inside the pack's dates (admin-only overrides).
  *   additional_only ..... admin-only: every person at the additional rate,
  *                         no pack rules.
  *
@@ -22,7 +22,7 @@
 export const PERIODS = ["week", "10-days", "month", "3months", "6months", "1year"] as const;
 // 'tenant-vistior' is spelled exactly as in the database enum.
 export const USER_TYPES = ["owner", "tenant-vistior", "non-makadi-resident"] as const;
-export const MEMBERSHIP_TYPES = ["clubhouse_only", "clubhouse_and_beach"] as const;
+export const MEMBERSHIP_TYPES = ["clubhouse_only", "beach_only", "clubhouse_and_beach"] as const;
 
 /** Mirrors applications_additional_persons_bound_chk in the database. */
 export const MAX_ADDITIONAL_PERSONS = 20;
@@ -118,8 +118,12 @@ export function periodDays(period: Period): number {
   return Math.round((addLength(from, period).getTime() - from.getTime()) / 86_400_000);
 }
 
-export function membershipRank(type: MembershipType): number {
-  return type === "clubhouse_and_beach" ? 2 : 1;
+/**
+ * Whether an additional person of `type` can join a pack of `packType`.
+ * Clubhouse Only and Beach Only do not include each other.
+ */
+export function membershipCovers(packType: MembershipType, type: MembershipType): boolean {
+  return type === packType || packType === "clubhouse_and_beach";
 }
 
 // ------------------------------------------------------------------ field rules
@@ -304,7 +308,7 @@ export function validateApplication(body: unknown, options: ValidateOptions): Va
       const pPeriod = person.period ?? period;
       const pType = person.membership_type ?? membership_type;
       if (periodDays(pPeriod) > periodDays(period)) errors[`${f}.period`] = "additional_period_longer_than_pack";
-      if (membershipRank(pType) > membershipRank(membership_type))
+      if (!membershipCovers(membership_type, pType))
         errors[`${f}.membership_type`] = "additional_type_higher_than_pack";
       const pStart = person.start_date ?? start_date;
       const pEnd = membershipEndDate(pStart, pPeriod);

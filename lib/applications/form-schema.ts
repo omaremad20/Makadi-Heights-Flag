@@ -26,12 +26,14 @@ export const PERIOD_LABELS: Record<Period, string> = {
 
 export const MEMBERSHIP_TYPE_LABELS: Record<MembershipType, string> = {
   clubhouse_only: "Clubhouse Only",
+  beach_only: "Beach Only",
   clubhouse_and_beach: "Clubhouse & Beach",
 };
 
 /** Short labels for tight places (PDF notes, tables). */
 export const MEMBERSHIP_TYPE_SHORT: Record<MembershipType, string> = {
   clubhouse_only: "Clubhouse",
+  beach_only: "Beach",
   clubhouse_and_beach: "C&B",
 };
 
@@ -148,7 +150,7 @@ export function messageFor(field: string, code: string): string {
     case "additional_period_longer_than_pack":
       return "An additional person’s duration can’t be longer than the pack’s.";
     case "additional_type_higher_than_pack":
-      return "An additional person can’t have a higher membership than the pack.";
+      return "Additional people take the pack’s membership; only a Clubhouse & Beach pack can include other types.";
     case "additional_dates_outside_pack":
       return "These dates must fall inside the pack’s dates.";
     case "admin_only":

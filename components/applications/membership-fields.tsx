@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MEMBERSHIP_TYPE_LABELS } from "@/lib/applications/form-schema";
 import { formatDay } from "@/lib/applications/labels";
-import { MEMBERSHIP_TYPES, membershipEndDate, type MembershipType, type Period } from "@/lib/applications/validation";
+import { MEMBERSHIP_TYPES, membershipCovers, membershipEndDate, type MembershipType, type Period } from "@/lib/applications/validation";
 import type { MembershipDuration } from "@/lib/memberships/durations";
 
 const SAME = "__same";
@@ -81,7 +81,7 @@ export function MembershipTypeSelect({
   error?: string;
   required?: boolean;
   sameAsLabel?: string;
-  /** Options above this type are disabled (additional people can't exceed the pack). */
+  /** Options the pack of this type does not cover are disabled. */
   maxType?: MembershipType;
   className?: string;
 }) {
@@ -98,7 +98,7 @@ export function MembershipTypeSelect({
           <SelectContent>
             {sameAsLabel && <SelectItem value={SAME}>{sameAsLabel}</SelectItem>}
             {MEMBERSHIP_TYPES.map((t) => (
-              <SelectItem key={t} value={t} disabled={maxType === "clubhouse_only" && t === "clubhouse_and_beach"}>
+              <SelectItem key={t} value={t} disabled={maxType !== undefined && !membershipCovers(maxType, t)}>
                 {MEMBERSHIP_TYPE_LABELS[t]}
               </SelectItem>
             ))}

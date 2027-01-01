@@ -42,9 +42,9 @@ export function BeachAccessSection({
                       />
                     </div>
 
-                    {id === "membership" ? (
+                    {id === "membership" || id === "beach_only_membership" ? (
                       <span className="py-1 text-xs font-semibold bg-brand-primary/15 rounded-full p-2">
-                        Pack for 2
+                        {id === "beach_only_membership" ? "Pack for 1 or 2" : "Pack for 2"}
                       </span>
                     ) : (
                       <span className="py-1 text-xs font-semibold bg-brand-primary/15 rounded-full p-2">
@@ -75,12 +75,13 @@ export function BeachAccessSection({
                 <p className="font-brand-body text-sm text-brand-secondary/80">
                   {description}
                 </p>
-                {(id === "membership" ||
-                  id === "clubhouse_only_membership") && (
+                {id.includes("membership") && (
                   <span className="py-1 text-xs font-semibold text-brand-primary">
                     {id === "membership"
                       ? "Pack for 2 & Additionals"
-                      : "Pack for 2 Clubhouse Only, Pack for 1 Clubhouse & Beach, + Additionals"}
+                      : id === "beach_only_membership"
+                        ? "Pack for 1, Pack for 2 & Additionals"
+                        : "Pack for 2 Clubhouse Only, Pack for 1 Clubhouse & Beach, + Additionals"}
                   </span>
                 )}
 

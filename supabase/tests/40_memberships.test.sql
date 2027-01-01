@@ -93,9 +93,19 @@ begin
   begin perform public.calculate_membership_quote('clubhouse_only', 'month', true, '[{"membership_type":"clubhouse_and_beach","period":"week"}]');
         raise exception 'higher type accepted';
   exception when sqlstate 'PT422' then if sqlerrm <> 'additional_type_higher_than_pack' then raise; end if; end;
-  begin perform public.calculate_membership_quote('beach_only', 'week', true);
-        raise exception 'beach_only accepted';
-  exception when sqlstate 'PT422' then null; end;
+  -- beach only: pack for one / two, and what each pack covers
+  q := public.calculate_membership_quote('beach_only', 'week', false);
+  if (q ->> 'base_price')::numeric <> 3202 then raise exception 'beach pack for one: %', q; end if;
+  q := public.calculate_membership_quote('beach_only', 'month', true, '[{}]');
+  if (q ->> 'base_price')::numeric <> 11542 + 2835 then raise exception 'beach pack for two + extra: %', q; end if;
+  q := public.calculate_membership_quote('clubhouse_and_beach', 'month', true, '[{"membership_type":"beach_only"}]');
+  if jsonb_array_length(q -> 'lines') <> 2 then raise exception 'beach person on a C&B pack: %', q; end if;
+  begin perform public.calculate_membership_quote('beach_only', 'week', true, '[{"membership_type":"clubhouse_only"}]');
+        raise exception 'clubhouse person on a beach pack accepted';
+  exception when sqlstate 'PT422' then if sqlerrm <> 'additional_type_higher_than_pack' then raise; end if; end;
+  begin perform public.calculate_membership_quote('clubhouse_only', 'week', true, '[{"membership_type":"beach_only"}]');
+        raise exception 'beach person on a clubhouse pack accepted';
+  exception when sqlstate 'PT422' then if sqlerrm <> 'additional_type_higher_than_pack' then raise; end if; end;
 end $$;
 reset role;
 
@@ -126,6 +136,14 @@ begin
       repeat('e', 64));
     raise exception 'additional without partner accepted';
   exception when sqlstate 'PT422' then null; end;
+end $$;
+do $$
+declare r jsonb;
+begin
+  r := public.submit_application(gen_random_uuid(),
+    '{"membership_type":"beach_only","period":"month","full_name":"Beach Person","unit_number":"B-100","start_date":"2027-03-01"}',
+    repeat('b', 64));
+  if r ->> 'membership_type' <> 'beach_only' then raise exception 'beach submission: %', r; end if;
 end $$;
 reset role;
 

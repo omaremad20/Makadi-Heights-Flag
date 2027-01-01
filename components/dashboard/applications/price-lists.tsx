@@ -16,7 +16,7 @@ export function PriceLists() {
       <h2 id="price-lists-title" className="mb-3 text-sm font-semibold">
         Price lists
       </h2>
-      <ul className="grid gap-3 sm:grid-cols-2">
+      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {PRICE_LISTS.map((list) => {
           const url = priceListUrl(list.path);
           return (
@@ -47,7 +47,7 @@ export function PriceLists() {
         open={open !== null}
         onOpenChange={(o) => !o && setOpen(null)}
         pdfUrl={open ? priceListUrl(open.path) : null}
-        filename={open ? `${open.title} – Price list 2026` : ""}
+        filename={open ? `${open.title} – Price list 2027` : ""}
         title={open ? `${open.title} price list` : undefined}
       />
     </section>

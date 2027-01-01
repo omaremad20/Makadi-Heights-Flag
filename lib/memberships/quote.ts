@@ -23,6 +23,8 @@ export interface Quote {
   total_price: number;
 }
 
+export const CURRENT_SEASON = 2027;
+
 export interface QuoteRequest {
   membershipType: MembershipType;
   period: Period;
@@ -66,7 +68,7 @@ export async function fetchQuote(req: QuoteRequest): Promise<QuoteResult> {
         ...(p.membership_type ? { membership_type: p.membership_type } : {}),
       })),
       p_additional_only: Boolean(req.additionalOnly),
-      p_season_year: req.seasonYear ?? 2026,
+      p_season_year: req.seasonYear ?? CURRENT_SEASON,
     });
     if (error) {
       return {

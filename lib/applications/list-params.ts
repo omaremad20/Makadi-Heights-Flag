@@ -4,7 +4,7 @@
  */
 
 export const APPLICATION_STATUSES = ["pending", "approved", "rejected", "cancelled"] as const;
-export const LIST_MEMBERSHIP_TYPES = ["clubhouse_only", "clubhouse_and_beach"] as const;
+export const LIST_MEMBERSHIP_TYPES = ["clubhouse_only", "beach_only", "clubhouse_and_beach"] as const;
 export const LIST_USER_TYPES = ["owner", "tenant-vistior", "non-makadi-resident"] as const;
 export const LIST_PERIODS = ["week", "10-days", "month", "3months", "6months", "1year"] as const;
 export const SORT_FIELDS = ["created_at", "full_name", "unit_number", "status", "persons_count"] as const;

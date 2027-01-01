@@ -52,7 +52,7 @@ describe("list params", () => {
       sort: "password",
       dir: "sideways",
       from: "2026-02-31",
-      membership: "beach_only",
+      membership: "gym_only",
     });
     assert.equal(p.page, 1);
     assert.equal(p.pageSize, 20);

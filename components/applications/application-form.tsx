@@ -38,7 +38,7 @@ import { createStaffApplicationAction } from "@/lib/applications/staff-actions";
 import { submitApplication } from "@/lib/applications/submit";
 import { MAX_TOTAL_HEADCOUNT, USER_TYPES, type FormMode } from "@/lib/applications/validation";
 import { activePeriods, type MembershipDuration } from "@/lib/memberships/durations";
-import type { Quote, QuoteRequest } from "@/lib/memberships/quote";
+import { CURRENT_SEASON, type Quote, type QuoteRequest } from "@/lib/memberships/quote";
 import { buildPhotoJobs } from "@/lib/photos/build-photo-jobs";
 import { guestPhotoDeps } from "@/lib/photos/guest-photo-api";
 
@@ -302,7 +302,7 @@ export function ApplicationForm({ mode, durations }: { mode: FormMode; durations
                 <div className="flex items-center gap-2 text-base font-bold text-brand-secondary">
                   <Calculator className="size-5" aria-hidden />
                   <span>Membership & Price</span>
-                  <span className="rounded-full bg-brand-primary/20 px-2 py-0.5 text-xs font-semibold">2026 Season</span>
+                  <span className="rounded-full bg-brand-primary/20 px-2 py-0.5 text-xs font-semibold">{CURRENT_SEASON} Season</span>
                 </div>
                 <p className="mt-1 text-xs text-neutral-600">
                   One person is a pack for one. Two people (applicant and partner) are a pack for two; everyone after them is an additional person.
@@ -470,7 +470,7 @@ export function ApplicationForm({ mode, durations }: { mode: FormMode; durations
               title="Additional Members"
               description={
                 isAdmin
-                  ? "Each person can have a shorter (or equal) duration and the same or a lower membership than the pack, inside the pack’s dates."
+                  ? "Each person can have a shorter (or equal) duration, inside the pack’s dates. A different membership is allowed only on a Clubhouse & Beach pack."
                   : "Additional members share the pack’s membership, duration and dates."
               }
             >

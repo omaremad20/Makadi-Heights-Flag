@@ -58,6 +58,15 @@ describe("membership rules", () => {
     assert.equal(!r.ok && r.errors["additional_persons[0].period"], "additional_period_longer_than_pack");
     assert.equal(!r.ok && r.errors["additional_persons[0].membership_type"], "additional_type_higher_than_pack");
   });
+  it("never mixes Clubhouse Only and Beach Only below a Clubhouse & Beach pack", () => {
+    const check = (pack: string, person: string) =>
+      validateApplication({ ...base, membership_type: pack, additional_persons: [{ name: "Ali Test", membership_type: person }] }, ADMIN).ok;
+    assert.ok(check("beach_only", "beach_only"));
+    assert.ok(check("clubhouse_and_beach", "beach_only"));
+    assert.ok(!check("beach_only", "clubhouse_only"));
+    assert.ok(!check("clubhouse_only", "beach_only"));
+    assert.ok(!check("beach_only", "clubhouse_and_beach"));
+  });
   it("keeps additional dates inside the pack", () => {
     const late = validateApplication({ ...base, additional_persons: [{ name: "Ali Test", period: "week", start_date: "2027-03-28" }] }, ADMIN);
     assert.equal(!late.ok && late.errors["additional_persons[0].start_date"], "additional_dates_outside_pack");
