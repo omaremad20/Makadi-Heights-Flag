@@ -55,7 +55,7 @@ export interface ApplicationPdfOptions {
  */
 async function loadTemplateBytes(): Promise<Uint8Array> {
   if (typeof window !== "undefined") {
-    const res = await fetch("/ClubHouse_Form_2026_Blank.pdf");
+    const res = await fetch("/ClubHouse_Form_2027_Blank.pdf");
     if (!res.ok) {
       throw new Error(`Failed to load PDF template: HTTP ${res.status}`);
     }
@@ -67,7 +67,7 @@ async function loadTemplateBytes(): Promise<Uint8Array> {
     const filePath = path.join(
       process.cwd(),
       "public",
-      "ClubHouse_Form_2026_Blank.pdf",
+      "ClubHouse_Form_2027_Blank.pdf",
     );
     const buffer = await fs.readFile(filePath);
     return new Uint8Array(buffer);
